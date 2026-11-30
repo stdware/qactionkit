@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- expect: success -->
+<!-- source: QAction::TextHeuristicRole, -->
+<!-- source: QAction::NoRole, -->
+<!-- source: QAction::ApplicationSpecificRole, -->
+<!-- source: QAction::AboutQtRole, -->
+<!-- source: QAction::AboutRole, -->
+<!-- source: QAction::PreferencesRole, -->
+<!-- source: QAction::QuitRole, -->
+<actionExtension>
+    <version>1.0</version>
+    <id>test.menuRoles</id>
+    <items>
+        <action id="test.defaultRole" />
+        <action id="test.heuristic" menuRole="textHeuristic" />
+        <action id="test.none" menuRole="noRole" />
+        <action id="test.application" menuRole="applicationSpecific" />
+        <action id="test.aboutQt" menuRole="aboutQt" />
+        <action id="test.about" menuRole="about" />
+        <action id="test.preferences" menuRole="preferences" />
+        <action id="test.quit" menuRole="quit" />
+    </items>
+</actionExtension>

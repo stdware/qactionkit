@@ -34,6 +34,7 @@ namespace QAK {
         QString catalog;
         bool topLevel;
         bool triggerable;
+        QAction::MenuRole menuRole = QAction::TextHeuristicRole;
         QMap<ActionAttributeKey, QString> attributes;
 
         QVector<ActionLayoutEntry> children;

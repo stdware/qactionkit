@@ -8,7 +8,9 @@
         <action id="test.openFile" text="Open File" shortcut="Ctrl+O" />
         <action id="test.saveFile" text="Save File" shortcut="Ctrl+S" />
         <action id="test.exit" text="Exit" description="Exit the application" />
-        <action id="test.about" text="About" />
+        <action id="test.recent" text="Recent Files" triggerable="false" />
+        <action id="test.status" text="Status" triggerable="false" />
+        <action id="test.about" text="About" menuRole="aboutQt" />
         <!-- The menu shows the short text, and a command palette the text -->
         <action id="test.checkUpdate" text="Check for Updates" shortText="Check Update" />
         <action id="test.reset" text="Reset &amp;Envelopes" shortText="&amp;Envelopes" />
@@ -31,6 +33,7 @@
                 <!-- Redundant next to the separator of the group above -->
                 <separator />
                 <action id="test.exit" />
+                <action id="test.recent" />
             </menu>
             <menu id="test.help">
                 <action id="test.about" />
@@ -42,6 +45,7 @@
             <action id="test.openFile" />
             <stretch />
             <action id="test.about" />
+            <action id="test.status" />
         </menu>
     </layouts>
 

@@ -10,9 +10,7 @@ Q_LOGGING_CATEGORY(qActionKitLog, "qactionkit")
 
 namespace QAK {
 
-    static ActionItemInfoData sharedNullItemInfoData = {
-        {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
-    };
+    static ActionItemInfoData sharedNullItemInfoData{};
 
     static ActionInsertionData sharedNullInsertion = {
         {}, {}, {}, ActionInsertionData::defaultPriority, {},
@@ -99,6 +97,9 @@ namespace QAK {
     }
     QList<QKeySequence> ActionItemInfo::shortcuts() const {
         return e->items[i].shortcuts;
+    }
+    QAction::MenuRole ActionItemInfo::menuRole() const {
+        return e->items[i].menuRole;
     }
     QString ActionItemInfo::catalog() const {
         return e->items[i].catalog;

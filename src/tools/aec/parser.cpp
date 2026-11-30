@@ -344,6 +344,31 @@ struct ParserPrivate {
             }
         }
 
+        if (info.type == QAK::ActionItemInfo::Action && e.properties.contains(QStringLiteral("menuRole"))) {
+            if (!info.triggerable) {
+                error("%s: item \"%s\" is not triggerable and cannot have a menu role\n",
+                      qPrintable(q.fileName), qPrintable(info.id));
+                std::exit(1);
+            }
+            static const QHash<QString, QAction::MenuRole> roles = {
+                {QStringLiteral("noRole"), QAction::NoRole},
+                {QStringLiteral("textHeuristic"), QAction::TextHeuristicRole},
+                {QStringLiteral("applicationSpecific"), QAction::ApplicationSpecificRole},
+                {QStringLiteral("aboutQt"), QAction::AboutQtRole},
+                {QStringLiteral("about"), QAction::AboutRole},
+                {QStringLiteral("preferences"), QAction::PreferencesRole},
+                {QStringLiteral("quit"), QAction::QuitRole},
+            };
+            const auto roleName = resolve(e.properties.value(QStringLiteral("menuRole")));
+            const auto it = roles.constFind(roleName);
+            if (it == roles.cend()) {
+                error("%s: item \"%s\" has an invalid menu role \"%s\"\n",
+                      qPrintable(q.fileName), qPrintable(info.id), qPrintable(roleName));
+                std::exit(1);
+            }
+            info.menuRole = it.value();
+        }
+
         // catalog
         if (auto catalog = resolve(e.properties.value(QStringLiteral("catalog")));
             !catalog.isEmpty()) {
@@ -370,6 +395,7 @@ struct ParserPrivate {
         static const QSet<QString> actionKeys = {
             QStringLiteral("shortText"), QStringLiteral("category"),  QStringLiteral("categoryTr"),
             QStringLiteral("shortcut"),  QStringLiteral("shortcuts"), QStringLiteral("triggerable"),
+            QStringLiteral("menuRole"),
         };
         static const QSet<QString> containerKeys = {
             QStringLiteral("topLevel"),

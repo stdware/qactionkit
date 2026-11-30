@@ -35,6 +35,7 @@ struct ActionItemInfoMessage {
 
     bool topLevel = false;
     bool triggerable = false;
+    QAction::MenuRole menuRole = QAction::TextHeuristicRole;
 
     QMap<QAK::ActionAttributeKey, QString> attributes;
 

@@ -1,0 +1,17 @@
+project(QAKPlatform
+    VERSION ${QACTIONKIT_VERSION}
+    LANGUAGES CXX
+)
+
+qak_add_library(${PROJECT_NAME} AUTOGEN
+    SOURCES platformmenuadapter.cpp platformmenuadapter.h platformmenuadapter_p.h qakplatformglobal.h
+    FEATURES cxx_std_17
+    QT_LINKS Core Gui
+    QT_INCLUDE_PRIVATE Gui
+    LINKS QAKCore
+    INCLUDE_PRIVATE *
+    PREFIX QAK_PLATFORM
+)
+
+set(QACTIONKIT_ENABLED_TARGETS ${QACTIONKIT_ENABLED_TARGETS} ${PROJECT_NAME} PARENT_SCOPE)
+set(QACTIONKIT_ENABLED_SUBDIRECTORIES ${QACTIONKIT_ENABLED_SUBDIRECTORIES} platform PARENT_SCOPE)

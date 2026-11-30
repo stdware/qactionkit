@@ -2,8 +2,8 @@
 #include <QtQml/QQmlEngine>
 #include <QtTest/QtTest>
 
+#include <QAKCore/actioncontext.h>
 #include <QAKCore/actionregistry.h>
-#include <QAKQuick/quickactioncontext.h>
 
 #include "actions.qak.h"
 
@@ -32,7 +32,7 @@ public:
 private:
     QQmlEngine *engine = nullptr;
     QAK::ActionRegistry *registry = nullptr;
-    QAK::QuickActionContext *context = nullptr;
+    QAK::ActionContext *context = nullptr;
     QObject *root = nullptr;
 
     // Returns the object at the index among those that the instantiator of main.qml created.
@@ -70,8 +70,7 @@ private Q_SLOTS:
 
         registry = new QAK::ActionRegistry;
         registry->setExtensions({testActions()});
-        context = new QAK::QuickActionContext;
-        registry->addContext(context);
+        context = new QAK::ActionContext(registry, nullptr);
 
         QQmlComponent component(engine, QUrl::fromLocalFile(QFINDTESTDATA("main.qml")));
         root = component.createWithInitialProperties({
@@ -104,7 +103,7 @@ private Q_SLOTS:
 
         const auto openFile = objectAt(0);
         QVERIFY(openFile);
-        QCOMPARE(openFile->property("actionDescription").toString(), QStringLiteral("Open a file"));
+        QCOMPARE(root->property("actionDescription").toString(), QStringLiteral("Open a file"));
     }
 
     // The tool tip is the full text, stripped as QAction strips it, as in the Widgets backend.
@@ -113,7 +112,7 @@ private Q_SLOTS:
 
         const auto openFile = objectAt(0);
         QVERIFY(openFile);
-        QCOMPARE(openFile->property("actionToolTip").toString(), QStringLiteral("Open File"));
+        QCOMPARE(root->property("actionToolTip").toString(), QStringLiteral("Open File"));
     }
 
     void testTranslatedTexts() {
@@ -145,14 +144,54 @@ private Q_SLOTS:
         registry->updateContext(QAK::AE_Layouts);
         const auto openFile = objectAt(0);
         QVERIFY(openFile);
-        QCOMPARE(openFile->property("shortcut").value<QKeySequence>(),
-                 QKeySequence(QStringLiteral("Ctrl+O")));
+        QCOMPARE(root->property("actionShortcut").toString(), QKeySequence(QStringLiteral("Ctrl+O")).toString());
+        QVERIFY(openFile->property("shortcut").value<QKeySequence>().isEmpty());
 
         registry->setShortcuts(QStringLiteral("test.openFile"),
                                QList<QKeySequence>{QKeySequence(QStringLiteral("Ctrl+Shift+O"))});
         registry->updateContext(QAK::AE_Keymap);
-        QCOMPARE(openFile->property("shortcut").value<QKeySequence>(),
-                 QKeySequence(QStringLiteral("Ctrl+Shift+O")));
+        QCOMPARE(root->property("actionShortcut").toString(), QKeySequence(QStringLiteral("Ctrl+Shift+O")).toString());
+    }
+
+    void testRuntimeChangeKeepsActionInstance() {
+        auto *command = context->action(QStringLiteral("test.openFile"));
+        QVERIFY(command);
+        auto *open = objectAt(0);
+        command->setTextOverride(QStringLiteral("Open Project"));
+        command->setEnabled(false);
+        QCOMPARE(objectAt(0), open);
+        QCOMPARE(open->property("text").toString(), QStringLiteral("Open Project"));
+        QVERIFY(!open->property("enabled").toBool());
+    }
+
+    void testDynamicMenuAndQuickUrl() {
+        QCOMPARE(root->property("recentCount").toInt(), 1);
+        auto *recent = context->menu(QStringLiteral("test.recent"));
+        QVERIFY(recent);
+        QAK::RuntimeAction command;
+        command.setTextOverride(QStringLiteral("Another Project"));
+        QVERIFY(recent->insertAction(1, QStringLiteral("another"), &command));
+        QCOMPARE(root->property("recentCount").toInt(), 2);
+        QVERIFY(recent->removeEntry(QStringLiteral("another")));
+        QCOMPARE(root->property("recentCount").toInt(), 1);
+
+        auto *open = context->action(QStringLiteral("test.openFile"));
+        QAK::ActionIcon icon(QUrl(QStringLiteral("qrc:/unchecked.svg")));
+        icon.addUrl(QUrl(QStringLiteral("qrc:/checked.svg")), {}, true, true);
+        icon.setTint(QColor(Qt::green));
+        open->setIconOverride(icon);
+        QCOMPARE(root->property("actionIconSource").toUrl(), QUrl(QStringLiteral("qrc:/unchecked.svg")));
+        QCOMPARE(root->property("actionIconColor").value<QColor>(), QColor(Qt::green));
+        open->setCheckable(true);
+        open->setChecked(true);
+        QCOMPARE(root->property("actionIconSource").toUrl(), QUrl(QStringLiteral("qrc:/checked.svg")));
+    }
+
+    void testQuickComponentPassesThrough() {
+        auto *object = objectAt(4);
+        QVERIFY(object);
+        QCOMPARE(object->property("marker").toInt(), 42);
+        QCOMPARE(object->property("text").toString(), QStringLiteral("Exit"));
     }
 };
 

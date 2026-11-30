@@ -59,9 +59,10 @@
         <!-- Example: core actions -->
         <action id="core.openFile" text="Open File" category="File" shortcut="Ctrl+O" />
         <action id="core.saveFile" text="Save File" category="File" shortcut="Ctrl+S" />
+        <action id="core.recentFiles" text="Recent Files" triggerable="false" />
         <action id="core.documentations" />
-        <action id="core.aboutApp" text="About ${APP_NAME}" />
-        <action id="core.aboutQt" />
+        <action id="core.aboutApp" text="About ${APP_NAME}" menuRole="about" />
+        <action id="core.aboutQt" menuRole="aboutQt" />
 
         <!-- Example: menus and groups, which layouts refer to -->
         <menu id="core.file" />
@@ -85,6 +86,7 @@
                 <group id="core.fileOpenActions">
                     <action id="core.openFile" />
                     <action id="core.saveFile" />
+                    <action id="core.recentFiles" />
                 </group>
             </menu>
             <menu id="core.help">

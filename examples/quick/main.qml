@@ -10,12 +10,15 @@ ApplicationWindow {
     height: 600
     visible: true
 
-    required property QtObject context
+    required property ActionContext context
 
     menuBar: MenuBar {
         MenuBarActionInstantiator {
+            target: main.menuBar
             actionId: "core.mainMenu"
             context: main.context
+            menuComponent: Menu { }
+            separatorComponent: MenuSeparator { }
         }
     }
 

@@ -1,5 +1,7 @@
-#ifndef QUICKMENUACTIONINSTANTIATOR_P_H
-#define QUICKMENUACTIONINSTANTIATOR_P_H
+#ifndef QACTIONKIT_QUICKMENUACTIONINSTANTIATOR_P_H
+#define QACTIONKIT_QUICKMENUACTIONINSTANTIATOR_P_H
+
+#include <QtQmlIntegration/qqmlintegration.h>
 
 #include <QAKQuick/private/abstractquickmenuactioninstantiator_p.h>
 
@@ -10,13 +12,11 @@ namespace QAK {
         QML_NAMED_ELEMENT(MenuActionInstantiator)
     public:
         explicit QuickMenuActionInstantiator(QObject *parent = nullptr);
-        ~QuickMenuActionInstantiator();
 
-    protected:
-        void addToMenu(int index, QObject *object) override;
-        void removeFromMenu(int index, QObject *object) override;
+    private:
+        static const TargetOperations s_targetOperations;
     };
 
 }
 
-#endif //QUICKMENUACTIONINSTANTIATOR_P_H
+#endif

@@ -10,26 +10,20 @@
 
 1. 标签到形态的映射有隐式的塌缩。引用 Menu 或 Group 条目时，只有 `menu` 标签产生 Menu 形态，其余标签一律产生 Group 形态。声明为 menu 的条目在布局中写作 `<item>`，结果被当作组展开，而 `item` 应当表示条目声明的类型。
 2. `menuBar` 与 `toolBar` 编译后与 `<menu topLevel="true">` 没有区别（第 46 条），在引用处却被当作 group。
-3. 内容由应用程序维护的菜单无法表达。例如「打开最近的文件」子菜单的内容由应用程序生成，应用程序以 `addAction()` 登记该 `QMenu` 的 `menuAction()`。对 QActionKit 而言它是一个 action，但它不是命令：执行它没有意义，因此不应进入命令面板，也不应绑定快捷键。现有的 action 无法表达这一区别。
 
 **决定。**
 
-1. 删除 `menuBar` 与 `toolBar` 标签。顶层容器一律写作 `<menu topLevel="true">`，菜单栏与工具栏的区别由应用程序登记时决定（`addMenuBar()`、`addToolBar()`）。
+1. 顶层容器声明为 `<menu topLevel="true">`。应用程序将其运行时模型绑定到菜单栏、工具栏或弹出菜单。
 2. 布局中的标签决定 Menu 与 Group 条目的形态：`menu` 为 Menu，`group` 为 Group，`item` 为声明的类型。以 `action` 引用 Menu 或 Group 条目仍为错误。
-3. `<action>` 新增属性 `external`。`external="true"` 的 action 是一个内容由应用程序维护的菜单：
-   - 应用程序以 `addAction()` 登记该菜单的 `menuAction()`。它不经 `addMenu()` 登记，后端不清空也不生成其内容。
-   - 身份与形态都是 Action，因此不能以 Menu 或 Group 形态出现，也不能在布局中带有子项，这两条由 action 的现有规则保证。
-   - 不能带有 `shortcut` 或 `shortcuts` 属性，AEC 报错。`external` 用于 action 以外的标签也是错误。
-   - `ActionItemInfo` 提供查询该属性的访问函数。
-   - 第 50 条将该属性改名为 `triggerable`，`external="true"` 改写为 `triggerable="false"`。
-4. 身份为 Action 且不是 external 的条目是命令：进入命令面板，可以绑定快捷键。external action、Menu、Group 与 Phony 都不是命令。
+3. 应用程序以 `<action triggerable="false">` 为动态子菜单或后端组件声明布局位置。动态菜单的子项通过 `RuntimeMenu` 登记。
+4. 身份为 Action 且可触发的条目是命令，可以绑定快捷键。命令面板可枚举运行时登记及动态菜单中的命令。
 
 身份、标签与形态的合法组合：
 
 | 身份 | 标签 | 形态 |
 | --- | --- | --- |
-| Action（含 external） | `action` / `item` | Action |
-| Action（含 external） | 其他 | 错误 |
+| Action | `action` / `item` | Action |
+| Action | 其他 | 错误 |
 | Menu | `menu` / `item` | Menu |
 | Menu | `group` | Group |
 | Group | `group` / `item` | Group |
@@ -219,17 +213,13 @@ registry 同时持有条目表与布局，是唯一能够进行这一检查的�
 
 **决定。** 模型提供 `setRegistry()`。设置 registry 后，模型按第 17 条的组合表检查身份与形态，并要求条目有扩展声明；不设置时只检查结构。设置页编辑完整的布局，保存时以 `ActionRegistry::computeLayoutChanges()` 得出改动记录（第 19 条）。registry 回放时仍逐条检查（第 43 条），模型的检查则让无效的编辑在界面上即被拒绝。
 
-## 45. Widgets 后端重建容器时清除其全部内容（已定）
+## 45. Widgets 容器的受管条目（已定）
 
-`WidgetActionContextPrivate::updateLayouts()` 对每个登记的容器（菜单、菜单栏、工具栏）先移除全部动作，再按布局重新填充。应用程序自行加入容器的动作因此在每次更新布局时被清除。
+`WidgetActionBinder` 根据运行时模型的出现位置维护其插入的条目。应用程序可在同一容器中管理其他条目。
 
-**决定：维持现状。** 登记给 context 的容器，其内容一律由 QActionKit 管理，应用程序不得自行向其中加入动作。`WidgetActionContext` 的接口文档写明这一约定。内容由应用程序维护的菜单（如最近打开的文件）声明为不可触发的 action（第 50 条），以 `addAction()` 登记其 `menuAction()`，不经 `addMenu()` 登记，因此不受本条影响，见第 17 条。
+## 46. 顶层容器类型（已定）
 
-## 46. `menuBar` 与 `toolBar` 编译后没有区别（已定）
-
-**决定：** 随第 17 条删除 `menuBar` 与 `toolBar` 标签。顶层容器一律写作 `<menu topLevel="true">`，菜单栏与工具栏的区别由应用程序登记时决定。以下为原问题。
-
-`parseItemAttrs()` 对这两个标签都设置 `type = Menu; topLevel = true;`。`info.tag` 只存在于解析器的中间结构中，`generator.cpp` 不输出它，因此 `ActionItemInfo` 无法区分弹出菜单、菜单栏与工具栏，应用程序只能硬编码哪个标识是工具栏。mainwindow 示例即是如此（`addMenuBar("core.mainMenu")`、`addToolBar("core.mainToolBar")`），而清单中两者都写作 `<menu topLevel="true">`。按照「声明类型决定身份」的原则，此处身份定义不足：标签提供了三个词，编译结果只有一种。应当为 `ActionItemInfo` 增加顶层种类（弹出菜单、菜单栏、工具栏），或者规定三个标签为同义词并写入规范。
+顶层容器声明为 `<menu topLevel="true">`。应用程序根据目标控件选择菜单栏、工具栏或弹出菜单绑定。
 
 ## 47. `if` 跳过声明后，布局中的引用会静默重建一个降级的条目（随第 21 条解决）
 
@@ -280,11 +270,9 @@ namespace hello::daw {
 
 **决定。** 为 action 增加 `shortText` 属性，即菜单与工具栏中显示的文本，`text` 为命令面板中显示的完整名称，同 VS Code 中命令的 `shortTitle` 与 `title`。未指定时 `shortText` 等于 `text`，已有的清单不受影响。`shortText` 在 `text` 的翻译上下文中翻译，不另设 `shortTextTr`，因为二者是同一个命令的两种写法。`ActionItemInfo::shortText()` 返回它，Widgets 与 Quick 后端的 action 显示它，命令面板由应用程序实现，继续使用 `text()`。只适用于 action：菜单、组与 phony 不进入命令面板，没有两种写法之分，写在其他标签上时 AEC 报错，同第 21 条。
 
-## 50. `external` 的名称只适用于菜单（已定）
+## 50. 动态菜单与组件占位（已定）
 
-**现状。** 第 17 条为 `<action>` 增加的 `external` 属性表示一个内容由应用程序维护的菜单。工具栏中的控件同样由应用程序提供：应用程序以 `addWidgetFactory()` 登记该条目，触发它没有意义。控件的条目没有声明为 external，因此被当作命令，出现在快捷键设置中，绑定快捷键后不执行任何操作。`external` 描述的是内容的来源，用于控件时名称不再准确。
-
-**决定。** 属性改名为 `triggerable`，默认为 `true`，`triggerable="false"` 表示用户不能触发该 action。它同时适用于以 `addAction()` 登记 `menuAction()` 的菜单与以 `addWidgetFactory()` 登记的控件。QActionKit 不区分这两种情形，因为条目以何种对象出现由应用程序登记时决定，同第 17 条决定 1 中菜单栏与工具栏的区别。其余规则不变：不可触发的 action 不得带有快捷键，不是命令，写在 action 以外的标签上时 AEC 报错。`ActionItemInfo::isExternal()` 改为 `isTriggerable()`，不保留旧名称。
+`triggerable="false"` 表示该 Action 为动态菜单或后端组件提供布局位置。该位置由运行时登记解析。AEC 拒绝在此类 Action 上声明快捷键，并拒绝在 Action 以外的条目上使用 `triggerable`。
 
 ## 51. 同一容器中重复的标识使改动记录的定位产生歧义（已定）
 

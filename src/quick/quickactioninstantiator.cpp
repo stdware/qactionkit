@@ -1,400 +1,324 @@
 #include "quickactioninstantiator_p.h"
 #include "quickactioninstantiator_p_p.h"
 
-#include <QtQml/QQmlComponent>
-#include <QtQml/QQmlEngine>
-#include <QtQml/QQmlInfo>
+#include <algorithm>
+
+#include <QScopedValueRollback>
+#include <QQmlInfo>
+#include <QtQml/qqml.h>
+#include <QtQuick/QQuickItem>
 #include <QtQuickTemplates2/private/qquickaction_p.h>
 #include <QtQuickTemplates2/private/qquickmenu_p.h>
 
-#include <QAKQuick/private/quickactioninstantiatorattachedtype_p.h>
 #include <QAKQuick/private/quickmenuactioninstantiator_p.h>
-#include <QAKQuick/quickactioncontext.h>
 
 namespace QAK {
 
-    static const char *ELEMENT_PROPERTY = "_qak_element";
-
-    QQmlComponent *QuickActionInstantiatorPrivate::menuComponent() const {
-        return isMenuComponentExplicitlySet ? menuComponent_override.get() : context ? context->menuComponent() : nullptr;
-    }
-    QQmlComponent *QuickActionInstantiatorPrivate::separatorComponent() const {
-        return isSeparatorComponentExplicitlySet ? separatorComponent_override.get() : context ? context->separatorComponent() : nullptr;
-    }
-    QQmlComponent *QuickActionInstantiatorPrivate::stretchComponent() const {
-        return isStretchComponentExplicitlySet ? stretchComponent_override.get() : context ? context->stretchComponent() : nullptr;
-    }
-    void QuickActionInstantiatorPrivate::addObject(int index, QObject *object) {
+    void QuickActionInstantiatorPrivate::bind() {
         Q_Q(QuickActionInstantiator);
-        objects.insert(index, object);
-        emit q->objectAdded(index, object);
-        emit q->countChanged();
-    }
-    void QuickActionInstantiatorPrivate::removeObject(int index) {
-        Q_Q(QuickActionInstantiator);
-        emit q->objectRemoved(index, objects.at(index));
-        objects.at(index)->deleteLater();
-        objects.remove(index);
-        emit q->countChanged();
-    }
-    void QuickActionInstantiatorPrivate::modifyObject(int index, QObject *object) {
-        Q_Q(QuickActionInstantiator);
-        emit q->objectRemoved(index, objects.at(index));
-        objects.at(index)->deleteLater();
-        objects[index] = object;
-        emit q->objectAdded(index, object);
-    }
-    QObjectList QuickActionInstantiatorPrivate::createObject(const ActionLayoutEntry &entry) const {
-        QObject *o;
-        QQmlComponent *component;
-        switch (entry.type()) {
-            case ActionLayoutEntry::Separator:
-                o = createSeparator();
-                if (o)
-                    return {o};
-                break;
-            case ActionLayoutEntry::Stretch:
-                o = createStretch();
-                if (o)
-                    return {o};
-                break;
-            case ActionLayoutEntry::Action:
-                component = context->action(entry.id());
-                if (!component)
-                    break;
-                return {createAction(entry.id(), component)};
-            case ActionLayoutEntry::Menu:
-                if (menuComponent())
-                    return {createMenu(entry.id())};
-                break;
-            case ActionLayoutEntry::Group:
-                QObjectList list;
-                o = createSeparator();
-                if (o)
-                    list.append(o);
-                for (const auto &child : context->registry()->layouts().adjacencyMap().value(entry.id())) {
-                    list += createObject(child);
-                }
-                o = createSeparator();
-                if (o)
-                    list.append(o);
-                return list;
+        if (!complete) {
+            return;
         }
-        return {};
+        observer.reset();
+        synchronize({});
+        target = q->target();
+        model = explicitModel ? explicitModel.data() : context ? context->layoutModel(id) : nullptr;
+        if (!model) {
+            return;
+        }
+        observer.reset(new QObject);
+        observeActionView(model, observer.data(), [this] { update(); });
+        QObject::connect(model, &QObject::destroyed, observer.data(), [this] { update(); });
+        if (target) {
+            QObject::connect(target, &QObject::destroyed, observer.data(), [this] { update(); });
+        }
+        update();
     }
-    QObject *QuickActionInstantiatorPrivate::createAction(const QString &actionId, QQmlComponent *component) const {
-        auto object = component->create(component->creationContext());
-        attachInfoObjectTo(actionId, object, All);
+
+    QQmlEngine *QuickActionInstantiatorPrivate::engine() const {
+        for (auto *object = static_cast<QObject *>(q_ptr); object; object = object->parent()) {
+            if (auto *engine = qmlEngine(object)) {
+                return engine;
+            }
+        }
+        return nullptr;
+    }
+
+    QObject *QuickActionInstantiatorPrivate::createComponent(QQmlComponent *component, const QString &defaultType) const {
+        if (component) {
+            if (auto *object = component->create(component->creationContext())) {
+                return object;
+            }
+            qmlWarning(q_ptr) << component->errorString();
+            return nullptr;
+        }
+        if (!engine() || defaultType.isEmpty()) {
+            return nullptr;
+        }
+        QQmlComponent fallback(engine(), "QtQuick.Controls", defaultType);
+        if (fallback.isError()) {
+            qFatal() << fallback.errorString();
+        }
+        auto *object = fallback.create(qmlContext(q_ptr));
+        if (!object) {
+            qFatal() << fallback.errorString();
+        }
         return object;
     }
-    QObject *QuickActionInstantiatorPrivate::createMenu(const QString &menuId) const {
-        Q_Q(const QuickActionInstantiator);
-        auto menu = menuComponent()->create(context->menuComponent()->creationContext());
-        auto attachedInfoObject = attachInfoObjectTo(menuId, menu, All);
-        auto instantiator = new QuickMenuActionInstantiator(menu);
-        attachedInfoObject->setInstantiator(instantiator);
-        instantiator->setId(menuId);
-        // No need to connect contextChanged, because all menus will be reloaded when context is changed
-        instantiator->setContext(context);
 
-        if (isMenuComponentExplicitlySet) {
-            instantiator->setMenuComponent(menuComponent_override);
-        } else {
-            instantiator->resetMenuComponent();
-        }
-        QObject::connect(q, &QuickActionInstantiator::menuComponentChanged, instantiator, [=] {
-            if (isMenuComponentExplicitlySet) {
-                instantiator->setMenuComponent(menuComponent_override);
-            } else {
-                instantiator->resetMenuComponent();
-            }
-        });
-
-        if (isSeparatorComponentExplicitlySet) {
-            instantiator->setSeparatorComponent(separatorComponent_override);
-        } else {
-            instantiator->resetSeparatorComponent();
-        }
-        QObject::connect(q, &QuickActionInstantiator::separatorComponentChanged, instantiator, [=] {
-            if (isSeparatorComponentExplicitlySet) {
-                instantiator->setSeparatorComponent(separatorComponent_override);
-            } else {
-                instantiator->resetSeparatorComponent();
-            }
-        });
-
-        if (isStretchComponentExplicitlySet) {
-            instantiator->setStretchComponent(stretchComponent_override);
-        } else {
-            instantiator->resetStretchComponent();
-        }
-        QObject::connect(q, &QuickActionInstantiator::stretchComponentChanged, instantiator, [=] {
-            if (isStretchComponentExplicitlySet) {
-                instantiator->setStretchComponent(stretchComponent_override);
-            } else {
-                instantiator->resetStretchComponent();
-            }
-        });
-        
-        instantiator->QuickActionInstantiator::d_func()->updateLayouts();
-        setElement(menu, Menu);
-        return menu;
-    }
-    QObject *QuickActionInstantiatorPrivate::createSeparator() const {
-        if (separatorComponent()) {
-            auto separator = separatorComponent()->create(separatorComponent()->creationContext());
-            setElement(separator, Separator);
-            return separator;
-        }
-        return nullptr;
-    }
-    QObject *QuickActionInstantiatorPrivate::createStretch() const {
-        if (stretchComponent()) {
-            auto stretch = stretchComponent()->create(stretchComponent()->creationContext());
-            setElement(stretch, Stretch);
-            return stretch;
-        }
-        return nullptr;
-    }
-    QuickActionInstantiatorAttachedType *QuickActionInstantiatorPrivate::attachInfoObjectTo(const QString &id, QObject *object, ActionProperty property) const {
-        Q_Q(const QuickActionInstantiator);
-        auto info = context->registry()->actionInfo(id).value_or(ActionItemInfo());
-        auto attachedInfoObject = qobject_cast<QuickActionInstantiatorAttachedType *>(qmlAttachedPropertiesObject<QuickActionInstantiator>(object));
-        attachedInfoObject->init(info, context, property);
-        attachedInfoObject->setInstantiator(const_cast<QuickActionInstantiator *>(q));
-        return attachedInfoObject;
-    }
-    void QuickActionInstantiatorPrivate::updateContext() {
-        Q_Q(QuickActionInstantiator);
-        QObject::connect(context, &QuickActionContext::layoutsAboutToUpdate, q, [=] {
-            updateLayouts();
-        });
-        QObject::connect(context, &QuickActionContext::textsAboutToUpdate, q, [=] {
-            updateActionProperty(Text);
-        });
-        QObject::connect(context, &QuickActionContext::iconsAboutToUpdate, q, [=] {
-            updateActionProperty(Icon);
-        });
-        QObject::connect(context, &QuickActionContext::keymapAboutToUpdate, q, [=] {
-            updateActionProperty(Keymap);
-        });
-        QObject::connect(context, &QuickActionContext::menuComponentChanged, q, [=] {
-            if (!isMenuComponentExplicitlySet) {
-                updateElement(Menu);
-                emit q->menuComponentChanged();
-            }
-
-        });
-        QObject::connect(context, &QuickActionContext::separatorComponentChanged, q, [=] {
-            if (!isSeparatorComponentExplicitlySet) {
-                updateElement(Separator);
-                emit q->separatorComponentChanged();
-            }
-        });
-        QObject::connect(context, &QuickActionContext::stretchComponentChanged, q, [=] {
-            if (!isStretchComponentExplicitlySet) {
-                updateElement(Stretch);
-                emit q->stretchComponentChanged();
-            }
-        });
-    }
-    void QuickActionInstantiatorPrivate::updateLayouts() {
-        Q_Q(QuickActionInstantiator);
-        while (!objects.isEmpty()) {
-            removeObject(objects.size() - 1);
-        }
-        if (!context || !context->registry())
+    void QuickActionInstantiatorPrivate::update() {
+        dirty = true;
+        if (updating) {
             return;
-        auto info = context->registry()->actionInfo(id);
-        if (!info)
-            return;
-        auto children = context->registry()->layouts().adjacencyMap().value(info->id());
-        for (int childIndex = 0; childIndex < children.size(); childIndex++) {
-            const auto &child = children[childIndex];
-            auto list = createObject(child);
-            QObjectList filteredList;
-            filteredList.reserve(list.size());
-            for (int i = 0; i < list.size(); i++) {
-                auto object = list[i];
-                if (getElement(object) == Separator) {
-                    bool shouldDeleteSeparator =
-                        (!filteredList.isEmpty() && getElement(filteredList.last()) == Separator) ||
-                        (filteredList.isEmpty() &&
-                         (objects.isEmpty() || getElement(objects.last()) == Separator)) ||
-                        (i == list.size() - 1 && childIndex == children.size() - 1);
-                    if (shouldDeleteSeparator) {
-                       delete object;
-                        list[i] = nullptr;
-                        continue;
+        }
+        QScopedValueRollback<bool> guard(updating, true);
+        while (dirty) {
+            dirty = false;
+            const auto desired = (!targetOperations || target)
+                ? actionViewItems(model, QByteArrayLiteral("quick"), [this](const auto &entry, QObject *payload) {
+                    if (entry.kind == ActionMenuModel::Component && !qobject_cast<QQmlComponent *>(payload)) {
+                        return false;
                     }
+                    return !targetOperations || targetOperations->acceptsEntry(entry, payload);
+                }) : QList<ActionViewItem>();
+            synchronize(desired);
+        }
+    }
+
+    void QuickActionInstantiatorPrivate::synchronize(const QList<ActionViewItem> &desired) {
+        synchronizeActionView(items, desired,
+                              [this](const auto &item) { return create(item); },
+                              [this](const auto &item, const auto &) { apply(item); },
+                              [this](int row, QObject *object) { attach(row, object); },
+                              [this](int row, QObject *object) { detach(row, object); },
+                              [](const auto &item) { item.object->deleteLater(); });
+    }
+
+    QObject *QuickActionInstantiatorPrivate::create(const ActionViewItem &item) {
+        Q_Q(QuickActionInstantiator);
+        using Model = ActionMenuModel;
+        QObject *object = nullptr;
+        const auto &entry = item.entry;
+        if (auto *component = qobject_cast<QQmlComponent *>(item.payload.data())) {
+            object = createComponent(component, {});
+        } else if (entry.kind == Model::Separator) {
+            if (!targetOperations && !separatorComponent) {
+                return nullptr;
+            }
+            object = createComponent(separatorComponent, QStringLiteral("MenuSeparator"));
+        } else if (entry.kind == Model::Stretch) {
+            object = stretchComponent ? createComponent(stretchComponent, {}) : new QQuickItem;
+        } else if (entry.kind == Model::Submenu) {
+            object = createComponent(menuComponent, QStringLiteral("Menu"));
+            if (auto *menu = qobject_cast<QQuickMenu *>(object)) {
+                auto *instantiator = new QuickMenuActionInstantiator(menu);
+                instantiator->setMenuComponent(menuComponent);
+                instantiator->setSeparatorComponent(separatorComponent);
+                instantiator->setModel(entry.submenu);
+                instantiator->componentComplete();
+            } else if (!menuComponent && object) {
+                qFatal("Menu in QtQuick.Controls is not QQuickMenu");
+            }
+        } else if (entry.kind == Model::Command) {
+            auto *action = new QQuickAction(q);
+            const auto runtime = entry.action;
+            const auto key = entry.positionKey;
+            const auto model = this->model;
+            QObject::connect(action, &QQuickAction::triggered, q, [model, key, runtime, action](QObject *source) {
+                const QPointer<QQuickAction> guard(action);
+                if (model && runtime) {
+                    model->trigger(key, runtime, source ? source : action);
                 }
-                filteredList.append(object);
+                if (guard && runtime) {
+                    action->setChecked(runtime->isChecked());
+                }
+            });
+            object = action;
+        }
+        if (!object) {
+            return nullptr;
+        }
+        if (targetOperations && !targetOperations->acceptsObject(object)) {
+            qmlWarning(q) << "The component cannot appear in the target menu.";
+            delete object;
+            return nullptr;
+        }
+        object->setParent(q);
+        return object;
+    }
 
-            }
-            for (auto object : filteredList) {
-                object->setParent(q);
-                addObject(objects.size(), object);
-            }
+    void QuickActionInstantiatorPrivate::apply(const ActionViewItem &item) const {
+        const auto &entry = item.entry;
+        if (entry.kind == ActionMenuModel::Separator || entry.kind == ActionMenuModel::Stretch) {
+            return;
         }
-    }
-    void QuickActionInstantiatorPrivate::updateActionProperty(ActionProperty property) {
-        // The attached object is initialized again, without attachInfoObjectTo(), which would set
-        // the instantiator of a menu to this one in place of the instantiator of its contents.
-        for (auto object : objects) {
-            const auto element = getElement(object);
-            if (element == Separator || element == Stretch)
-                continue;
-            auto attachedInfoObject = qobject_cast<QuickActionInstantiatorAttachedType *>(
-                qmlAttachedPropertiesObject<QuickActionInstantiator>(object));
-            attachedInfoObject->init(context->registry()
-                                         ->actionInfo(attachedInfoObject->id())
-                                         .value_or(ActionItemInfo()),
-                                     context, property);
+        auto *attached = qobject_cast<QuickActionInstantiatorAttachedType *>(
+            qmlAttachedPropertiesObject<QuickActionInstantiator>(item.object));
+        attached->setEntry(entry, q_ptr, engine());
+        if (item.payload) {
+            return;
         }
-    }
-    QuickActionInstantiatorPrivate::Element
-        QuickActionInstantiatorPrivate::getElement(QObject *object) {
-        return static_cast<Element>(object->property(ELEMENT_PROPERTY).toInt());
-    }
-    void QuickActionInstantiatorPrivate::setElement(QObject *object, Element element) {
-        object->setProperty(ELEMENT_PROPERTY, element);
-    }
-    void QuickActionInstantiatorPrivate::updateElement(Element element) {
-        QList<QPair<int, QObject *>> objectsToUpdate;
-        for (int i = 0; i < objects.size(); i++) {
-            auto object = objects[i];
-            auto elementType = getElement(object);
-            if (elementType != element)
-                continue;
-            objectsToUpdate.emplace_back(i, object);
-        }
-        for (const auto &[i, object] : objectsToUpdate) {
-            if (element == Menu) {
-                auto attachedInfoObject = qobject_cast<QuickActionInstantiatorAttachedType *>(qmlAttachedPropertiesObject<QuickActionInstantiator>(object));
-                modifyObject(i, createMenu(attachedInfoObject->id()));
-            } else if (element == Separator) {
-                modifyObject(i, createSeparator());
-            } else if (element == Stretch) {
-                modifyObject(i, createStretch());
-            }
+        if (auto *action = qobject_cast<QQuickAction *>(item.object.data())) {
+            action->setText(entry.presentation.shortText);
+            action->setEnabled(entry.enabled);
+            action->setCheckable(entry.checkable);
+            action->setChecked(entry.checked);
+            action->setIcon(attached->icon());
+        } else if (auto *menu = qobject_cast<QQuickMenu *>(item.object.data())) {
+            menu->setTitle(entry.presentation.shortText);
+            menu->setEnabled(entry.enabled);
+            menu->setIcon(attached->icon());
         }
     }
 
-    QuickActionInstantiator::QuickActionInstantiator(QObject *parent) : QObject(parent), d_ptr(new QuickActionInstantiatorPrivate) {
-        Q_D(QuickActionInstantiator);
-        d->q_ptr = this;
+    int QuickActionInstantiatorPrivate::countBefore(int row) const {
+        return std::count_if(items.cbegin(), items.cbegin() + row, [](const auto &item) { return bool(item.object); });
     }
-    QuickActionInstantiator::~QuickActionInstantiator() = default;
-    QuickActionInstantiatorAttachedType *
-        QuickActionInstantiator::qmlAttachedProperties(QObject *object) {
+
+    void QuickActionInstantiatorPrivate::attach(int row, QObject *object) {
+        Q_Q(QuickActionInstantiator);
+        if (target && targetOperations) {
+            int index = -1;
+            for (int next = row + 1; next < items.size() && index == -1; ++next) {
+                if (items.at(next).object) {
+                    index = targetOperations->indexOf(target, items.at(next).object);
+                }
+            }
+            targetOperations->insert(target, index, object);
+        }
+        Q_EMIT q->objectAdded(countBefore(row), object);
+        Q_EMIT q->countChanged();
+    }
+
+    void QuickActionInstantiatorPrivate::detach(int row, QObject *object) {
+        Q_Q(QuickActionInstantiator);
+        if (target && targetOperations) {
+            const auto index = targetOperations->indexOf(target, object);
+            if (index >= 0) {
+                targetOperations->take(target, index, object);
+            }
+        }
+        Q_EMIT q->objectRemoved(countBefore(row), object);
+        Q_EMIT q->countChanged();
+    }
+
+    QuickActionInstantiator::QuickActionInstantiator(QObject *parent) : QuickActionInstantiator(nullptr, parent) {
+    }
+
+    QuickActionInstantiator::QuickActionInstantiator(const TargetOperations *targetOperations, QObject *parent)
+        : QObject(parent), d_ptr(new QuickActionInstantiatorPrivate) {
+        d_ptr->q_ptr = this;
+        d_ptr->targetOperations = targetOperations;
+    }
+
+    QuickActionInstantiator::~QuickActionInstantiator() {
+        d_ptr->observer.reset();
+        d_ptr->synchronize({});
+    }
+
+    QuickActionInstantiatorAttachedType *QuickActionInstantiator::qmlAttachedProperties(QObject *object) {
         return new QuickActionInstantiatorAttachedType(object);
     }
+
     QString QuickActionInstantiator::id() const {
-        Q_D(const QuickActionInstantiator);
-        return d->id;
+        return d_ptr->id;
     }
+
     void QuickActionInstantiator::setId(const QString &id) {
-        Q_D(QuickActionInstantiator);
-        if (d->id != id) {
-            d->id = id;
-            emit idChanged();
+        if (d_ptr->id != id) {
+            d_ptr->id = id;
+            d_ptr->bind();
+            Q_EMIT idChanged();
         }
     }
-    QuickActionContext *QuickActionInstantiator::context() const {
-        Q_D(const QuickActionInstantiator);
-        return d->context;
-    }
-    void QuickActionInstantiator::setContext(QuickActionContext *context) {
-        Q_D(QuickActionInstantiator);
-        if (d->context == context)
-            return;
-        if (d->context)
-            disconnect(d->context, nullptr, this, nullptr);
-        d->context = context;
-        if (d->context)
-            d->updateContext();
-        emit contextChanged();
-    }
-    int QuickActionInstantiator::count() const {
-        Q_D(const QuickActionInstantiator);
-        return d->objects.count();
-    }
-    QObject *QuickActionInstantiator::objectAt(int index) const {
-        Q_D(const QuickActionInstantiator);
-        if (index < 0 || index >= d->objects.count())
-            return nullptr;
-        return d->objects.at(index);
-    }
-    QQmlComponent *QuickActionInstantiator::menuComponent() const {
-        Q_D(const QuickActionInstantiator);
-        return d->menuComponent();
-    }
-    void QuickActionInstantiator::setMenuComponent(QQmlComponent *component) {
-        Q_D(QuickActionInstantiator);
-        if (d->isMenuComponentExplicitlySet && d->menuComponent_override == component)
-            return;
-        d->menuComponent_override = component;
-        d->isMenuComponentExplicitlySet = true;
-        d->updateElement(QuickActionInstantiatorPrivate::Menu);
-        emit menuComponentChanged();
-    }
-    void QuickActionInstantiator::resetMenuComponent() {
-        Q_D(QuickActionInstantiator);
-        if (!d->isMenuComponentExplicitlySet)
-            return;
-        d->menuComponent_override = nullptr;
-        d->isMenuComponentExplicitlySet = false;
-        d->updateElement(QuickActionInstantiatorPrivate::Menu);
-        emit menuComponentChanged();
-    }
-    QQmlComponent *QuickActionInstantiator::separatorComponent() const {
-        Q_D(const QuickActionInstantiator);
-        return d->separatorComponent();
-    }
-    void QuickActionInstantiator::setSeparatorComponent(QQmlComponent *component) {
-        Q_D(QuickActionInstantiator);
-        if (d->isSeparatorComponentExplicitlySet && d->separatorComponent_override == component)
-            return;
-        d->separatorComponent_override = component;
-        d->isSeparatorComponentExplicitlySet = true;
-        d->updateElement(QuickActionInstantiatorPrivate::Separator);
-        emit separatorComponentChanged();
-    }
-    void QuickActionInstantiator::resetSeparatorComponent() {
-        Q_D(QuickActionInstantiator);
-        if (!d->isSeparatorComponentExplicitlySet)
-            return;
-        d->separatorComponent_override = nullptr;
-        d->isSeparatorComponentExplicitlySet = false;
-        d->updateElement(QuickActionInstantiatorPrivate::Separator);
-        emit separatorComponentChanged();
-    }
-    QQmlComponent *QuickActionInstantiator::stretchComponent() const {
-        Q_D(const QuickActionInstantiator);
-        return d->stretchComponent();
-    }
-    void QuickActionInstantiator::setStretchComponent(QQmlComponent *component) {
-        Q_D(QuickActionInstantiator);
-        if (d->isStretchComponentExplicitlySet && d->stretchComponent_override == component)
-            return;
-        d->stretchComponent_override = component;
-        d->isStretchComponentExplicitlySet = true;
-        d->updateElement(QuickActionInstantiatorPrivate::Stretch);
-        emit stretchComponentChanged();
-    }
-    void QuickActionInstantiator::resetStretchComponent() {
-        Q_D(QuickActionInstantiator);
-        if (!d->isStretchComponentExplicitlySet)
-            return;
-        d->stretchComponent_override = nullptr;
-        d->isStretchComponentExplicitlySet = false;
-        d->updateElement(QuickActionInstantiatorPrivate::Stretch);
-        emit stretchComponentChanged();
-    }
-    void QuickActionInstantiator::forceUpdateLayouts() {
-        Q_D(QuickActionInstantiator);
-        d->updateLayouts();
-    }
-}
 
-#include "moc_quickactioninstantiator_p.cpp"
+    ActionContext *QuickActionInstantiator::context() const {
+        return d_ptr->context;
+    }
+
+    void QuickActionInstantiator::setContext(ActionContext *context) {
+        if (d_ptr->context != context) {
+            d_ptr->context = context;
+            d_ptr->bind();
+            Q_EMIT contextChanged();
+        }
+    }
+
+    ActionMenuModel *QuickActionInstantiator::model() const {
+        return d_ptr->explicitModel;
+    }
+
+    void QuickActionInstantiator::setModel(ActionMenuModel *model) {
+        if (d_ptr->explicitModel != model) {
+            d_ptr->explicitModel = model;
+            d_ptr->bind();
+            Q_EMIT modelChanged();
+        }
+    }
+
+    QObject *QuickActionInstantiator::target() const {
+        return nullptr;
+    }
+
+    void QuickActionInstantiator::rebind() {
+        d_ptr->bind();
+    }
+
+    int QuickActionInstantiator::count() const {
+        return d_ptr->countBefore(d_ptr->items.size());
+    }
+
+    QObject *QuickActionInstantiator::objectAt(int index) const {
+        for (const auto &item : d_ptr->items) {
+            if (item.object && index-- == 0) {
+                return item.object;
+            }
+        }
+        return nullptr;
+    }
+
+    QQmlComponent *QuickActionInstantiator::menuComponent() const {
+        return d_ptr->menuComponent;
+    }
+
+    void QuickActionInstantiator::setMenuComponent(QQmlComponent *component) {
+        if (d_ptr->menuComponent != component) {
+            d_ptr->menuComponent = component;
+            d_ptr->bind();
+            Q_EMIT templatesChanged();
+        }
+    }
+
+    QQmlComponent *QuickActionInstantiator::separatorComponent() const {
+        return d_ptr->separatorComponent;
+    }
+
+    void QuickActionInstantiator::setSeparatorComponent(QQmlComponent *component) {
+        if (d_ptr->separatorComponent != component) {
+            d_ptr->separatorComponent = component;
+            d_ptr->bind();
+            Q_EMIT templatesChanged();
+        }
+    }
+
+    QQmlComponent *QuickActionInstantiator::stretchComponent() const {
+        return d_ptr->stretchComponent;
+    }
+
+    void QuickActionInstantiator::setStretchComponent(QQmlComponent *component) {
+        if (d_ptr->stretchComponent != component) {
+            d_ptr->stretchComponent = component;
+            d_ptr->bind();
+            Q_EMIT templatesChanged();
+        }
+    }
+
+    void QuickActionInstantiator::classBegin() {
+    }
+
+    void QuickActionInstantiator::componentComplete() {
+        d_ptr->complete = true;
+        d_ptr->bind();
+    }
+
+}

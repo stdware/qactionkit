@@ -1,84 +1,59 @@
-#ifndef QUICKACTIONINSTANTIATORATTACHEDTYPE_P_H
-#define QUICKACTIONINSTANTIATORATTACHEDTYPE_P_H
+#ifndef QACTIONKIT_QUICKACTIONINSTANTIATORATTACHEDTYPE_P_H
+#define QACTIONKIT_QUICKACTIONINSTANTIATORATTACHEDTYPE_P_H
 
-#include <QtCore/QObject>
+#include <QQmlEngine>
 #include <QtQmlIntegration/qqmlintegration.h>
+#include <QtQuickTemplates2/private/qquickicon_p.h>
 
-class QQuickIcon;
+#include <QAKCore/actionmenumodel.h>
 
 namespace QAK {
 
-    class ActionIcon;
-
-    class ActionItemInfo;
-
-    class QuickActionContext;
-
     class QuickActionInstantiator;
-
-    class QuickActionInstantiatorAttachedTypePrivate;
 
     class QuickActionInstantiatorAttachedType : public QObject {
         Q_OBJECT
-        Q_DECLARE_PRIVATE(QuickActionInstantiatorAttachedType)
         QML_ANONYMOUS
-
-        Q_PROPERTY(QString id READ id CONSTANT)
-        Q_PROPERTY(QString text READ text NOTIFY textChanged)
-        Q_PROPERTY(QString description READ description NOTIFY descriptionChanged)
-        Q_PROPERTY(QString toolTip READ toolTip NOTIFY toolTipChanged)
-        Q_PROPERTY(QQuickIcon icon READ icon NOTIFY iconChanged)
-        Q_PROPERTY(QList<QKeySequence> shortcuts READ shortcuts NOTIFY shortcutsChanged)
-        Q_PROPERTY(QVariantList attributes READ attributes CONSTANT)
-        Q_PROPERTY(QuickActionInstantiator *instantiator READ instantiator CONSTANT)
-
+        Q_PROPERTY(QString id READ id NOTIFY changed)
+        Q_PROPERTY(QString text READ text NOTIFY changed)
+        Q_PROPERTY(QString description READ description NOTIFY changed)
+        Q_PROPERTY(QString toolTip READ toolTip NOTIFY changed)
+        Q_PROPERTY(QQuickIcon icon READ icon NOTIFY changed)
+        Q_PROPERTY(QList<QKeySequence> shortcuts READ shortcuts NOTIFY changed)
+        Q_PROPERTY(QVariantList attributes READ attributes NOTIFY changed)
+        Q_PROPERTY(QAK::RuntimeAction *runtimeAction READ runtimeAction NOTIFY changed)
+        Q_PROPERTY(QObject *instantiator READ instantiator NOTIFY changed)
     public:
         explicit QuickActionInstantiatorAttachedType(QObject *parent = nullptr);
-        ~QuickActionInstantiatorAttachedType();
-
-        void init(const ActionItemInfo &info, QuickActionContext *context, int);
+        ~QuickActionInstantiatorAttachedType() override;
 
         QString id() const;
-        void setId(const QString &id);
-
         QString text() const;
-        void setText(const QString &text);
-
         QString description() const;
-        void setDescription(const QString &description);
-
         QString toolTip() const;
-        void setToolTip(const QString &toolTip);
-
         QQuickIcon icon() const;
-
         QList<QKeySequence> shortcuts() const;
-        void setShortcuts(const QList<QKeySequence> &shortcuts);
-
         QVariantList attributes() const;
-        void setAttributes(const QVariantList &attributes);
+        RuntimeAction *runtimeAction() const;
+        QObject *instantiator() const;
 
-        QuickActionInstantiator *instantiator() const;
-        void setInstantiator(QuickActionInstantiator *instantiator);
+        void setEntry(const ActionMenuModel::Entry &entry, QuickActionInstantiator *instantiator, QQmlEngine *engine);
 
-        void setActionIcon(const ActionIcon &actionIcon);
-
-        Q_INVOKABLE QQuickIcon selectIconByStatus(bool enabled, bool checked) const;
-
-    signals:
-        void textChanged();
-        void descriptionChanged();
-        void toolTipChanged();
-        void iconChanged();
-        void shortcutsChanged();
+    Q_SIGNALS:
+        void changed();
 
     private:
-        void updateShortcuts();
-        void updateText();
-        void updateIcon();
-        QScopedPointer<QuickActionInstantiatorAttachedTypePrivate> d_ptr;
+        void updateIcon(QQmlEngine *engine, const ActionMenuModel::Entry &entry);
+        void releaseImage();
+
+        ActionMenuModel::Entry m_entry;
+        QQuickIcon m_icon;
+        QPointer<QQmlEngine> m_engine;
+        QString m_imageId;
+        QPointer<QObject> m_instantiator;
+        bool m_initialized = false;
     };
 
 }
 
-#endif //QUICKACTIONINSTANTIATORATTACHEDTYPE_P_H
+#endif

@@ -1,68 +1,76 @@
-#ifndef QUICKACTIONINSTANTIATOR_P_H
-#define QUICKACTIONINSTANTIATOR_P_H
+#ifndef QACTIONKIT_QUICKACTIONINSTANTIATOR_P_H
+#define QACTIONKIT_QUICKACTIONINSTANTIATOR_P_H
 
-#include <QtCore/QObject>
+#include <QScopedPointer>
+#include <QQmlComponent>
+#include <QQmlParserStatus>
 #include <QtQmlIntegration/qqmlintegration.h>
 
-class QQmlComponent;
+#include <QAKCore/actioncontext.h>
+#include <QAKQuick/private/quickactioninstantiatorattachedtype_p.h>
 
 namespace QAK {
 
-    class QuickActionContext;
-    class QuickActionInstantiatorAttachedType;
-
     class QuickActionInstantiatorPrivate;
 
-    class QuickActionInstantiator : public QObject {
+    class QuickActionInstantiator : public QObject, public QQmlParserStatus {
         Q_OBJECT
         Q_DECLARE_PRIVATE(QuickActionInstantiator)
+        Q_INTERFACES(QQmlParserStatus)
         QML_NAMED_ELEMENT(ActionInstantiator)
         QML_ATTACHED(QuickActionInstantiatorAttachedType)
         Q_PROPERTY(QString actionId READ id WRITE setId NOTIFY idChanged)
-        Q_PROPERTY(QuickActionContext *context READ context WRITE setContext NOTIFY contextChanged)
+        Q_PROPERTY(QAK::ActionContext *context READ context WRITE setContext NOTIFY contextChanged)
+        Q_PROPERTY(QAK::ActionMenuModel *model READ model WRITE setModel NOTIFY modelChanged)
         Q_PROPERTY(int count READ count NOTIFY countChanged)
-        Q_PROPERTY(QQmlComponent *menuComponent READ menuComponent WRITE setMenuComponent RESET resetMenuComponent NOTIFY menuComponentChanged)
-        Q_PROPERTY(QQmlComponent *separatorComponent READ separatorComponent WRITE setSeparatorComponent RESET resetSeparatorComponent NOTIFY separatorComponentChanged)
-        Q_PROPERTY(QQmlComponent *stretchComponent READ stretchComponent WRITE setStretchComponent RESET resetStretchComponent NOTIFY stretchComponentChanged)
+        Q_PROPERTY(QQmlComponent *menuComponent READ menuComponent WRITE setMenuComponent NOTIFY templatesChanged)
+        Q_PROPERTY(QQmlComponent *separatorComponent READ separatorComponent WRITE setSeparatorComponent NOTIFY templatesChanged)
+        Q_PROPERTY(QQmlComponent *stretchComponent READ stretchComponent WRITE setStretchComponent NOTIFY templatesChanged)
     public:
         explicit QuickActionInstantiator(QObject *parent = nullptr);
-        ~QuickActionInstantiator();
+        ~QuickActionInstantiator() override;
 
         static QuickActionInstantiatorAttachedType *qmlAttachedProperties(QObject *object);
 
         QString id() const;
         void setId(const QString &id);
-
-        QuickActionContext *context() const;
-        void setContext(QuickActionContext *context);
-
+        ActionContext *context() const;
+        void setContext(ActionContext *context);
+        ActionMenuModel *model() const;
+        void setModel(ActionMenuModel *model);
         int count() const;
-
         Q_INVOKABLE QObject *objectAt(int index) const;
-
         QQmlComponent *menuComponent() const;
         void setMenuComponent(QQmlComponent *component);
-        void resetMenuComponent();
-
         QQmlComponent *separatorComponent() const;
         void setSeparatorComponent(QQmlComponent *component);
-        void resetSeparatorComponent();
-
         QQmlComponent *stretchComponent() const;
         void setStretchComponent(QQmlComponent *component);
-        void resetStretchComponent();
 
-        Q_INVOKABLE void forceUpdateLayouts();
+        void classBegin() override;
+        void componentComplete() override;
 
-    signals:
+    Q_SIGNALS:
         void idChanged();
+        void contextChanged();
+        void modelChanged();
+        void countChanged();
+        void templatesChanged();
         void objectAdded(int index, QObject *object);
         void objectRemoved(int index, QObject *object);
-        void contextChanged();
-        void countChanged();
-        void menuComponentChanged();
-        void separatorComponentChanged();
-        void stretchComponentChanged();
+
+    protected:
+        struct TargetOperations {
+            bool (*acceptsEntry)(const ActionMenuModel::Entry &entry, QObject *payload);
+            bool (*acceptsObject)(QObject *object);
+            int (*indexOf)(QObject *target, QObject *object);
+            void (*insert)(QObject *target, int index, QObject *object);
+            void (*take)(QObject *target, int index, QObject *object);
+        };
+
+        QuickActionInstantiator(const TargetOperations *targetOperations, QObject *parent);
+        virtual QObject *target() const;
+        void rebind();
 
     private:
         QScopedPointer<QuickActionInstantiatorPrivate> d_ptr;
@@ -70,4 +78,4 @@ namespace QAK {
 
 }
 
-#endif //QUICKACTIONINSTANTIATOR_P_H
+#endif

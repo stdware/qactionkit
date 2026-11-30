@@ -1,5 +1,6 @@
 #include "generator.h"
 
+#include <QtCore/QMetaEnum>
 #include <QtCore/QSet>
 
 #include <QAKCore/private/actionextension_p.h>
@@ -199,6 +200,8 @@ public:
             GENERATE_STRING(catalog, item.catalog);
             GENERATE_BOOL(topLevel, item.topLevel);
             GENERATE_BOOL(triggerable, item.triggerable);
+            const auto *role = QMetaEnum::fromType<QAction::MenuRole>().valueToKey(item.menuRole);
+            GENERATE_ENUM(menuRole, "QAction", QString::fromLatin1(role));
 
             // attributes
             fprintf(out, STRING_12_SPACE "// attributes\n");

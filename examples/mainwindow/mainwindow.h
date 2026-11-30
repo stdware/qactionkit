@@ -6,7 +6,7 @@
 
 namespace QAK {
     class ActionRegistry;
-    class WidgetActionContext;
+    class ActionContext;
 }
 
 class MainWindow : public QMainWindow {
@@ -21,7 +21,7 @@ protected:
     QToolBar *m_toolBar;
 
     QAK::ActionRegistry *m_actionRegistry;
-    QAK::WidgetActionContext *m_actionContext;
+    QAK::ActionContext *m_actionContext;
 };
 
 #endif // MAINWINDOW_H

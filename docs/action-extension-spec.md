@@ -142,6 +142,7 @@ manifest.xml ──qak_aec──> qak_manifest.cpp ──> ActionExtension ─�
 | `description` | 全部 | 空 |
 | `icon` | 全部 | 条目的标识 |
 | `shortcut`、`shortcuts` | action | 无 |
+| `menuRole` | 可触发的 action | `textHeuristic` |
 | `catalog` | 全部 | 见[目录](#目录) |
 | `topLevel` | group、menu | `false` |
 | `triggerable` | action | `true` |
@@ -151,13 +152,15 @@ manifest.xml ──qak_aec──> qak_manifest.cpp ──> ActionExtension ─�
 
 `shortcuts` 为以 `;` 分隔的列表，优先于 `shortcut`。`\` 转义其后的一个字符，字面的分号写作 `\;`。
 
+`menuRole` 指定动作在原生菜单中的角色，例如 `<action id="app.about" menuRole="about" />`。可用值为 `noRole`、`textHeuristic`、`applicationSpecific`、`aboutQt`、`about`、`preferences` 和 `quit`。默认的 `textHeuristic` 对应 `QAction::TextHeuristicRole`。Widgets 与 QPA 后端通过 `ActionPresentation::menuRole` 读取生效的角色。C++ 通过 `RuntimeAction::setMenuRoleOverride()` 设置覆盖值，通过 `resetMenuRoleOverride()` 恢复继承。QML 使用 `menuRoleOverride` 属性，赋值为 `null` 或 `undefined` 时恢复继承。
+
 `category` 是命令面板显示在文本之前的类别标签，例如「File: Open」中的 `File`。它与 `catalog` 无关，后者决定条目在设置页层级中的位置。
 
 `shortText` 是 action 在菜单与工具栏中显示的文本，`text` 则是命令面板中显示的完整名称。菜单的标题与相邻的条目提供了上下文，菜单项因此可以省去其中已有的词，例如「Export」菜单中的 `&UST...`，其 `text` 为 `Export &UST...`。二者对应 VS Code 中命令的 `shortTitle` 与 `title`。`shortText` 与 `text` 在同一个翻译上下文中翻译，没有单独的 `shortTextTr`。未指定时菜单显示 `text`。运行时由 `ActionItemInfo::shortText()` 读取，Widgets 与 Quick 后端的 action 显示它。
 
-`topLevel` 只有在展开后恰为字符串 `true` 时才为真。顶层的 menu 作为菜单栏、工具栏还是弹出菜单，由应用程序登记时决定，例如 `WidgetActionContext::addMenuBar()` 与 `addToolBar()`。
+`topLevel` 只有在展开后恰为字符串 `true` 时才为真。应用程序通过 `ActionContext::layoutModel()` 取得顶层菜单的运行时模型，并将模型绑定到菜单栏、工具栏或弹出菜单。
 
-`triggerable` 只有展开后恰为 `false` 时才为假。不可触发的 action 代表一个由应用程序提供的对象，例如内容由应用程序维护的菜单（最近打开的文件），或工具栏中的控件。应用程序以 context 的 `addAction()` 登记该菜单的 `menuAction()`，或以 `WidgetActionContext::addWidgetFactory()` 登记该控件。QActionKit 不清空也不生成这种菜单的内容。不可触发的 action 不得带有 `shortcut` 或 `shortcuts`，应用程序通过 `ActionItemInfo::isTriggerable()` 查询该属性。
+`triggerable` 只有展开后恰为 `false` 时才为假。不可触发的 action 为动态菜单或后端组件提供布局位置。应用程序通过 `ActionContext::registerMenu()` 登记动态菜单，或使用对应后端的组件登记接口。动态菜单的子项由 `RuntimeMenu` 提供。不可触发的 action 不得带有 `shortcut` 或 `shortcuts`，应用程序通过 `ActionItemInfo::isTriggerable()` 查询该属性。
 
 可触发的 action 是命令：它进入命令面板，可以绑定快捷键。不可触发的 action、menu、group 与 phony 都不是命令。`ActionItemInfo::isCommand()` 返回条目是否为命令。
 

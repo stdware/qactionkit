@@ -26,6 +26,67 @@ private Q_SLOTS:
     void cleanup() {
     }
 
+    void nativeIconIsForwarded() {
+        QPixmap pixmap(16, 16);
+        pixmap.fill(Qt::red);
+        QIcon original(pixmap);
+        QAK::ActionIcon icon(original);
+        QCOMPARE(icon.icon().cacheKey(), original.cacheKey());
+        QCOMPARE(icon.icon(false, true).cacheKey(), original.cacheKey());
+        icon.setOriginal();
+        QCOMPARE(icon.icon().cacheKey(), original.cacheKey());
+
+        original.setIsMask(true);
+        icon.setIcon(original);
+        QVERIFY(!icon.icon().isMask());
+        QVERIFY(original.isMask());
+    }
+
+    void originalTintIsExplicit() {
+        const QUrl url(QStringLiteral("qrc:/icon.svg"));
+        QAK::ActionIcon icon(url);
+        QCOMPARE(icon.tintMode(), QAK::ActionIcon::Automatic);
+
+        icon.setOriginal();
+        QCOMPARE(icon.tintMode(), QAK::ActionIcon::Original);
+        QCOMPARE(QAK::ActionIcon::fromJson(icon.toJson()).tintMode(), QAK::ActionIcon::Original);
+
+        icon.clearTint();
+        QCOMPARE(icon.tintMode(), QAK::ActionIcon::Automatic);
+        QCOMPARE(QAK::ActionIcon::fromJson(icon.toJson()).tintMode(), QAK::ActionIcon::Automatic);
+    }
+
+    void independentMaskKeepsUncoveredPixels() {
+        const QUrl source(QStringLiteral("image://test/source"));
+        const QUrl mask(QStringLiteral("image://test/mask"));
+        QAK::ActionIcon icon(source);
+        icon.setImageResolver([mask](const QUrl &url, const QSize &, qreal) {
+            QImage image(2, 1, QImage::Format_ARGB32);
+            image.fill(url == mask ? QColor(Qt::transparent) : QColor(Qt::blue));
+            if (url == mask) {
+                image.setPixelColor(0, 0, Qt::white);
+            }
+            return image;
+        });
+        icon.setTintMask(mask, Qt::red);
+        const auto image = icon.image(QSize(2, 1), 1, true, false);
+        QCOMPARE(image.pixelColor(0, 0), QColor(Qt::red));
+        QCOMPARE(image.pixelColor(1, 0), QColor(Qt::blue));
+        const auto restored = QAK::ActionIcon::fromJson(icon.toJson());
+        QCOMPARE(restored.tintMode(), QAK::ActionIcon::MaskAlpha);
+        QCOMPARE(restored.tintColor(), QColor(Qt::red));
+    }
+
+    void stateSelectionUsesExplicitVariant() {
+        const QUrl off(QStringLiteral("qrc:/off.svg"));
+        const QUrl on(QStringLiteral("qrc:/on.svg"));
+        QAK::ActionIcon icon;
+        icon.addUrl(on, {}, true, true);
+        icon.addUrl(off);
+        QCOMPARE(icon.url(true, true), on);
+        QCOMPARE(icon.url(false, true), off);
+    }
+
     void test() {
         static QPair<QJsonValue, QAK::ActionIcon> testData[] = {
             // 1: string

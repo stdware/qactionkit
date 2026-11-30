@@ -1,7 +1,7 @@
 #include "quickactionitem_p.h"
 #include "quickactionitem_p_p.h"
 
-#include <QtQml/QQmlComponent>
+#include <QAKQuick/quickpresentation.h>
 
 namespace QAK {
 
@@ -9,7 +9,9 @@ namespace QAK {
         Q_D(QuickActionItem);
         d->q_ptr = this;
     }
-    QuickActionItem::~QuickActionItem() = default;
+    QuickActionItem::~QuickActionItem() {
+        setContext(nullptr);
+    }
 
     QString QuickActionItem::actionId() const {
         Q_D(const QuickActionItem);
@@ -20,7 +22,8 @@ namespace QAK {
         Q_D(QuickActionItem);
         if (d->actionId != actionId) {
             d->actionId = actionId;
-            emit actionIdChanged();
+            synchronizeRegistration();
+            Q_EMIT actionIdChanged();
         }
     }
 
@@ -33,8 +36,37 @@ namespace QAK {
         Q_D(QuickActionItem);
         if (d->actionComponent != component) {
             d->actionComponent = component;
-            emit actionComponentChanged();
+            synchronizeRegistration();
+            Q_EMIT actionComponentChanged();
         }
+    }
+
+    bool QuickActionItem::setContext(ActionContext *context) {
+        Q_D(QuickActionItem);
+        if (d->context != context) {
+            if (d->context && !d->registeredId.isEmpty()) {
+                d->context->unregisterPresentation(d->registeredId, QByteArrayLiteral("quick"), this);
+            }
+            d->registeredId.clear();
+            d->context = context;
+        }
+        return synchronizeRegistration();
+    }
+
+    bool QuickActionItem::synchronizeRegistration() {
+        Q_D(QuickActionItem);
+        if (!d->context) {
+            return false;
+        }
+        if (!d->registeredId.isEmpty() && (d->registeredId != d->actionId || !d->actionComponent)) {
+            d->context->unregisterPresentation(d->registeredId, QByteArrayLiteral("quick"), this);
+            d->registeredId.clear();
+        }
+        if (!d->actionComponent || !registerQuickComponent(d->context, d->actionId, d->actionComponent, this)) {
+            return false;
+        }
+        d->registeredId = d->actionId;
+        return true;
     }
 
 }

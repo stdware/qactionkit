@@ -1,62 +1,106 @@
 #include "quickactioncollection_p.h"
-#include "quickactioncollection_p_p.h"
 
-#include "quickactioncontext.h"
-#include "quickactionitem_p.h"
+#include <QQmlComponent>
+#include <QQmlInfo>
+
+#include <QAKQuick/private/quickactionitem_p.h>
+#include <QAKQuick/quickpresentation.h>
 
 namespace QAK {
 
-    QuickActionCollection::QuickActionCollection(QObject *parent) : QObject(parent), d_ptr(new QuickActionCollectionPrivate) {
-        Q_D(QuickActionCollection);
-        d->q_ptr = this;
-    }
-    QuickActionCollection::~QuickActionCollection() = default;
-
-    QQmlListProperty<QuickActionItem> QuickActionCollection::data() {
-        Q_D(QuickActionCollection);
-        return {this, d,
-                QuickActionCollectionPrivate::appendItem,
-                QuickActionCollectionPrivate::itemCount,
-                QuickActionCollectionPrivate::itemAt,
-                QuickActionCollectionPrivate::clearItems};
+    bool registerQuickComponent(ActionContext *context, const QString &id, QQmlComponent *component, QObject *owner) {
+        return context && context->registerPresentation(id, QByteArrayLiteral("quick"), component, owner);
     }
 
-    void QuickActionCollection::registerToContext(QuickActionContext *context) {
-        Q_D(QuickActionCollection);
-        if (!context)
-            return;
+    QuickActionCollection::QuickActionCollection(QObject *parent) : QObject(parent) {
+    }
 
-        for (QuickActionItem *item : d->items) {
-            if (item && item->actionComponent()) {
-                context->addAction(item->actionId(), item->actionComponent());
-            }
+    QuickActionCollection::~QuickActionCollection() {
+        for (auto item : m_items) {
+            unregisterItem(item);
         }
     }
 
-    void QuickActionCollectionPrivate::appendItem(QQmlListProperty<QuickActionItem> *property, QuickActionItem *item) {
-        if (!item)
+    QQmlListProperty<QObject> QuickActionCollection::data() {
+        return {
+            this, nullptr,
+            [](QQmlListProperty<QObject> *property, QObject *item) {
+                auto *collection = static_cast<QuickActionCollection *>(property->object);
+                collection->m_items.append(item);
+                collection->registerItem(item);
+            },
+            [](QQmlListProperty<QObject> *property) -> qsizetype {
+                return static_cast<QuickActionCollection *>(property->object)->m_items.size();
+            },
+            [](QQmlListProperty<QObject> *property, qsizetype index) -> QObject * {
+                return static_cast<QuickActionCollection *>(property->object)->m_items.value(index);
+            },
+            [](QQmlListProperty<QObject> *property) {
+                auto *collection = static_cast<QuickActionCollection *>(property->object);
+                for (auto item : collection->m_items) {
+                    collection->unregisterItem(item);
+                }
+                collection->m_items.clear();
+            },
+        };
+    }
+
+    ActionContext *QuickActionCollection::context() const {
+        return m_context;
+    }
+
+    void QuickActionCollection::setContext(ActionContext *context) {
+        if (m_context == context) {
             return;
-        auto d = static_cast<QuickActionCollectionPrivate *>(property->data);
-        d->items.append(item);
+        }
+        for (auto item : m_items) {
+            unregisterItem(item);
+        }
+        m_context = context;
+        for (auto item : m_items) {
+            registerItem(item);
+        }
+        Q_EMIT contextChanged();
     }
 
-    qsizetype QuickActionCollectionPrivate::itemCount(QQmlListProperty<QuickActionItem> *property) {
-        auto d = static_cast<QuickActionCollectionPrivate *>(property->data);
-        return d->items.count();
+    void QuickActionCollection::classBegin() {
     }
 
-    QuickActionItem *QuickActionCollectionPrivate::itemAt(QQmlListProperty<QuickActionItem> *property, qsizetype index) {
-        auto d = static_cast<QuickActionCollectionPrivate *>(property->data);
-        if (index < 0 || index >= d->items.count())
-            return nullptr;
-        return d->items.at(index);
+    void QuickActionCollection::componentComplete() {
+        m_complete = true;
+        for (auto item : m_items) {
+            registerItem(item);
+        }
     }
 
-    void QuickActionCollectionPrivate::clearItems(QQmlListProperty<QuickActionItem> *property) {
-        auto d = static_cast<QuickActionCollectionPrivate *>(property->data);
-        d->items.clear();
+    void QuickActionCollection::registerItem(QObject *item) {
+        if (!item || !m_context || !m_complete) {
+            return;
+        }
+        bool registered = false;
+        if (auto *action = qobject_cast<RuntimeAction *>(item)) {
+            registered = m_context->registerAction(action);
+        } else if (auto *menu = qobject_cast<RuntimeMenu *>(item)) {
+            registered = m_context->registerMenu(menu);
+        } else if (auto *component = qobject_cast<QuickActionItem *>(item)) {
+            registered = component->setContext(m_context);
+        }
+        if (!registered) {
+            qmlWarning(item) << "The action collection could not register this item.";
+        }
+    }
+
+    void QuickActionCollection::unregisterItem(QObject *item) {
+        if (!item || !m_context || !m_complete) {
+            return;
+        }
+        if (auto *action = qobject_cast<RuntimeAction *>(item)) {
+            m_context->unregisterAction(action);
+        } else if (auto *menu = qobject_cast<RuntimeMenu *>(item)) {
+            m_context->unregisterMenu(menu);
+        } else if (auto *component = qobject_cast<QuickActionItem *>(item)) {
+            component->setContext(nullptr);
+        }
     }
 
 }
-
-#include "moc_quickactioncollection_p.cpp"

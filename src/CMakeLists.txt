@@ -134,6 +134,10 @@ if(QACTIONKIT_BUILD_QUICK)
     add_subdirectory(quick)
 endif()
 
+if(QACTIONKIT_BUILD_PLATFORM)
+    add_subdirectory(platform)
+endif()
+
 # ----------------------------------
 # Documentation
 # ----------------------------------

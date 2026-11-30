@@ -2,12 +2,13 @@
 #define QUICKACTIONITEM_P_H
 
 #include <QtCore/QObject>
+#include <QtCore/QScopedPointer>
+#include <QtQml/QQmlComponent>
 #include <QtQmlIntegration/qqmlintegration.h>
-
-class QQmlComponent;
 
 namespace QAK {
 
+    class ActionContext;
     class QuickActionItemPrivate;
 
     class QuickActionItem : public QObject {
@@ -19,19 +20,22 @@ namespace QAK {
         Q_CLASSINFO("DefaultProperty", "actionComponent")
     public:
         explicit QuickActionItem(QObject *parent = nullptr);
-        ~QuickActionItem();
+        ~QuickActionItem() override;
 
         QString actionId() const;
         void setActionId(const QString &actionId);
 
         QQmlComponent *actionComponent() const;
         void setActionComponent(QQmlComponent *component);
+        bool setContext(ActionContext *context);
 
-    signals:
+    Q_SIGNALS:
         void actionIdChanged();
         void actionComponentChanged();
 
     private:
+        bool synchronizeRegistration();
+
         QScopedPointer<QuickActionItemPrivate> d_ptr;
     };
 

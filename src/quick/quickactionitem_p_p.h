@@ -3,7 +3,9 @@
 
 #include <QAKQuick/private/quickactionitem_p.h>
 
-class QQmlComponent;
+#include <QPointer>
+
+#include <QAKCore/actioncontext.h>
 
 namespace QAK {
     class QuickActionItemPrivate {
@@ -11,7 +13,9 @@ namespace QAK {
     public:
         QuickActionItem *q_ptr;
         QString actionId;
-        QQmlComponent *actionComponent = nullptr;
+        QPointer<QQmlComponent> actionComponent;
+        QPointer<ActionContext> context;
+        QString registeredId;
     };
 }
 

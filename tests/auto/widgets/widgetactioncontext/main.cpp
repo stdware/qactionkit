@@ -1,13 +1,15 @@
 #include <QtTest/QtTest>
 
+#include <QtWidgets/QLabel>
 #include <QtWidgets/QMenu>
 #include <QtWidgets/QMenuBar>
 #include <QtWidgets/QToolBar>
 #include <QtWidgets/QWidgetAction>
 
+#include <QAKCore/actioncontext.h>
 #include <QAKCore/actionextension.h>
 #include <QAKCore/actionregistry.h>
-#include <QAKWidgets/widgetactioncontext.h>
+#include <QAKWidgets/widgetactionbinder.h>
 
 #include "actions.qak.h"
 
@@ -19,7 +21,7 @@ public:
 
 private:
     QAK::ActionRegistry *registry = nullptr;
-    QAK::WidgetActionContext *context = nullptr;
+    QAK::ActionContext *context = nullptr;
     QMenuBar *menuBar = nullptr;
     QToolBar *toolBar = nullptr;
 
@@ -34,16 +36,28 @@ private:
             } else if (qobject_cast<QWidgetAction *>(action)) {
                 result.append(QStringLiteral("..."));
             } else {
-                result.append(action->text());
+                result.append(action->text().section(QLatin1Char('\t'), 0, 0));
             }
         }
         return result;
     }
 
-    QMenu *subMenu(const QString &id) const {
-        auto menu = context->menu(id);
-        Q_ASSERT(menu);
-        return menu;
+    QMenu *subMenu(const QString &title) const {
+        for (auto *action : menuBar->actions()) {
+            if (action->text() == title) {
+                return action->menu();
+            }
+        }
+        return nullptr;
+    }
+
+    static QAction *findAction(QMenu *menu, const QString &text) {
+        for (auto *action : menu->actions()) {
+            if (action->text().section(QLatin1Char('\t'), 0, 0) == text) {
+                return action;
+            }
+        }
+        return nullptr;
     }
 
 private Q_SLOTS:
@@ -51,15 +65,19 @@ private Q_SLOTS:
         registry = new QAK::ActionRegistry;
         registry->setExtensions({testActions()});
 
-        context = new QAK::WidgetActionContext;
-        registry->addContext(context);
+        context = new QAK::ActionContext(registry, nullptr);
+        for (const auto &id : registry->actionIds()) {
+            if (registry->actionInfo(id)->isCommand()) {
+                auto *action = new QAK::RuntimeAction(context);
+                action->setActionId(id);
+                QVERIFY(context->registerAction(action));
+            }
+        }
 
         menuBar = new QMenuBar;
         toolBar = new QToolBar;
-        context->addMenuBar(QStringLiteral("test.mainMenu"), menuBar);
-        context->addToolBar(QStringLiteral("test.mainToolBar"), toolBar);
-
-        registry->updateContext(QAK::AE_Layouts);
+        (new QAK::WidgetActionBinder(menuBar))->bind(menuBar, context->layoutModel(QStringLiteral("test.mainMenu")));
+        (new QAK::WidgetActionBinder(toolBar))->bind(toolBar, context->layoutModel(QStringLiteral("test.mainToolBar")));
     }
 
     void cleanup() {
@@ -78,26 +96,26 @@ private Q_SLOTS:
     }
 
     void testSubMenusAreCreated() {
-        QVERIFY(context->menu(QStringLiteral("test.file")));
-        QVERIFY(context->menu(QStringLiteral("test.help")));
-        QCOMPARE(menuBar->actions().at(0)->menu(), context->menu(QStringLiteral("test.file")));
+        QVERIFY(subMenu(QStringLiteral("File")));
+        QVERIFY(subMenu(QStringLiteral("Help")));
+        QCOMPARE(menuBar->actions().at(0)->menu(), subMenu(QStringLiteral("File")));
     }
 
     void testGroupSeparatorsAreCollapsed() {
         // The group adds a separator on each side. The leading one is removed at the beginning of
         // the menu, and the trailing one merges with the explicit separator.
-        QCOMPARE(contents(subMenu(QStringLiteral("test.file"))),
+        QCOMPARE(contents(subMenu(QStringLiteral("File"))),
                  QStringList({"Open File", "Save File", "|", "Exit"}));
     }
 
     void testInsertionWithoutAnchorAppends() {
-        QCOMPARE(contents(subMenu(QStringLiteral("test.help"))),
+        QCOMPARE(contents(subMenu(QStringLiteral("Help"))),
                  QStringList({"About", "&Envelopes", "Check Update"}));
     }
 
     // The menu shows the short text of an action, and the text remains for a command palette.
     void testShortTextInMenus() {
-        QCOMPARE(context->action(QStringLiteral("test.checkUpdate"))->text(),
+        QCOMPARE(findAction(subMenu(QStringLiteral("Help")), QStringLiteral("Check Update"))->text(),
                  QStringLiteral("Check Update"));
         QCOMPARE(registry->actionInfo(QStringLiteral("test.checkUpdate"))->text().source,
                  QStringLiteral("Check for Updates"));
@@ -106,11 +124,11 @@ private Q_SLOTS:
     // An action with a short text has its full text as its tool tip, stripped as QAction strips
     // the text of an action without a tool tip.
     void testShortTextUsesFullTextAsToolTip() {
-        auto action = context->action(QStringLiteral("test.checkUpdate"));
+        auto action = findAction(subMenu(QStringLiteral("Help")), QStringLiteral("Check Update"));
         QVERIFY(action);
         QCOMPARE(action->toolTip(), QStringLiteral("Check for Updates"));
 
-        action = context->action(QStringLiteral("test.reset"));
+        action = findAction(subMenu(QStringLiteral("Help")), QStringLiteral("&Envelopes"));
         QVERIFY(action);
         QCOMPARE(action->toolTip(), QStringLiteral("Reset Envelopes"));
     }
@@ -120,18 +138,31 @@ private Q_SLOTS:
     }
 
     void testToolTipFromDescription() {
-        context->setAttribute(QAK::WidgetActionContext::UpdateToolTipWithDescription);
-        registry->updateContext(QAK::AE_Texts);
-
-        auto action = context->action(QStringLiteral("test.exit"));
+        auto action = findAction(subMenu(QStringLiteral("File")), QStringLiteral("Exit"));
         QVERIFY(action);
         QCOMPARE(action->toolTip(), QStringLiteral("Exit the application"));
     }
 
+    void testMenuRoleDefaultsAndRuntimeOverride() {
+        auto *open = findAction(subMenu(QStringLiteral("File")), QStringLiteral("Open File"));
+        auto *about = findAction(subMenu(QStringLiteral("Help")), QStringLiteral("About"));
+        QVERIFY(open);
+        QVERIFY(about);
+        QCOMPARE(open->menuRole(), QAction::TextHeuristicRole);
+        QCOMPARE(about->menuRole(), QAction::AboutQtRole);
+
+        auto *runtimeAbout = context->action(QStringLiteral("test.about"));
+        runtimeAbout->setMenuRoleOverride(QAction::NoRole);
+        QCOMPARE(about->menuRole(), QAction::NoRole);
+        runtimeAbout->resetMenuRoleOverride();
+        QCOMPARE(about->menuRole(), QAction::AboutQtRole);
+    }
+
     void testShortcutsFromManifest() {
-        auto action = context->action(QStringLiteral("test.openFile"));
+        auto action = findAction(subMenu(QStringLiteral("File")), QStringLiteral("Open File"));
         QVERIFY(action);
-        QCOMPARE(action->shortcut(), QKeySequence(QStringLiteral("Ctrl+O")));
+        QCOMPARE(action->text().section(QLatin1Char('\t'), 1), QKeySequence(QStringLiteral("Ctrl+O")).toString(QKeySequence::NativeText));
+        QVERIFY(action->shortcut().isEmpty());
     }
 
     void testKeymapOverrideIsApplied() {
@@ -139,31 +170,32 @@ private Q_SLOTS:
                                QList<QKeySequence>{QKeySequence(QStringLiteral("Ctrl+Shift+O"))});
         registry->updateContext(QAK::AE_Keymap);
 
-        auto action = context->action(QStringLiteral("test.openFile"));
+        auto action = findAction(subMenu(QStringLiteral("File")), QStringLiteral("Open File"));
         QVERIFY(action);
-        QCOMPARE(action->shortcut(), QKeySequence(QStringLiteral("Ctrl+Shift+O")));
+        QCOMPARE(action->text().section(QLatin1Char('\t'), 1), QKeySequence(QStringLiteral("Ctrl+Shift+O")).toString(QKeySequence::NativeText));
     }
 
-    void testTriggeredSignalCarriesTheId() {
-        QSignalSpy spy(context, &QAK::WidgetActionContext::actionTriggered);
-        auto action = context->action(QStringLiteral("test.saveFile"));
+    void testProxyTriggersTheRegisteredAction() {
+        auto *runtime = context->action(QStringLiteral("test.saveFile"));
+        QSignalSpy spy(runtime, &QAK::RuntimeAction::triggered);
+        auto *action = findAction(subMenu(QStringLiteral("File")), QStringLiteral("Save File"));
         QVERIFY(action);
         action->trigger();
 
         QCOMPARE(spy.count(), 1);
-        QCOMPARE(spy.first().first().toString(), QStringLiteral("test.saveFile"));
+        QCOMPARE(spy.first().first().value<QObject *>(), action);
     }
 
     void testRebuildDoesNotDuplicate() {
         const auto menuBarBefore = contents(menuBar);
-        const auto fileBefore = contents(subMenu(QStringLiteral("test.file")));
+        const auto fileBefore = contents(subMenu(QStringLiteral("File")));
         const auto toolBarBefore = contents(toolBar);
 
         registry->updateContext(QAK::AE_Layouts);
         registry->updateContext(QAK::AE_Layouts);
 
         QCOMPARE(contents(menuBar), menuBarBefore);
-        QCOMPARE(contents(subMenu(QStringLiteral("test.file"))), fileBefore);
+        QCOMPARE(contents(subMenu(QStringLiteral("File"))), fileBefore);
         QCOMPARE(contents(toolBar), toolBarBefore);
     }
 
@@ -182,8 +214,7 @@ private Q_SLOTS:
         registry->updateContext(QAK::AE_Layouts);
 
         QCOMPARE(contents(menuBar), QStringList({"File"}));
-        // The menu is no longer referenced and must have been destroyed.
-        QVERIFY(!context->menu(QStringLiteral("test.help")));
+        QVERIFY(!subMenu(QStringLiteral("Help")));
 
         // Without changes, the default layouts are restored
         registry->setLayoutChanges({});
@@ -199,6 +230,64 @@ private Q_SLOTS:
         registry->updateContext(QAK::AE_Layouts);
 
         QCOMPARE(contents(menuBar), QStringList({"File"}));
+    }
+
+    void testDynamicMenuMovesExistingActions() {
+        using Entry = QAK::RuntimeMenu::Entry;
+        QAK::RuntimeMenu recent;
+        recent.setActionId(QStringLiteral("test.recent"));
+        QAK::RuntimeAction first;
+        first.setTextOverride(QStringLiteral("First"));
+        QAK::RuntimeAction second;
+        second.setTextOverride(QStringLiteral("Second"));
+        const auto one = Entry::action(QStringLiteral("one"), &first);
+        const auto two = Entry::action(QStringLiteral("two"), &second);
+        QVERIFY(recent.setEntries({one, two}));
+        QVERIFY(context->registerMenu(&recent));
+
+        auto *menu = subMenu(QStringLiteral("File"))->actions().last()->menu();
+        QVERIFY(menu);
+        auto *firstProxy = menu->actions().first();
+        QSignalSpy spy(&first, &QAK::RuntimeAction::triggered);
+        QVERIFY(recent.setEntries({two, one}));
+        QCOMPARE(contents(menu), QStringList({"Second", "First"}));
+        QCOMPARE(menu->actions().last(), firstProxy);
+        first.setEnabled(false);
+        QVERIFY(!firstProxy->isEnabled());
+        firstProxy->trigger();
+        QCOMPARE(spy.count(), 0);
+        first.setEnabled(true);
+        firstProxy->trigger();
+        QCOMPARE(spy.count(), 1);
+    }
+
+    void testOneCommandUpdatesMenuAndToolbar() {
+        auto *command = context->action(QStringLiteral("test.openFile"));
+        auto *menuAction = findAction(subMenu(QStringLiteral("File")), QStringLiteral("Open File"));
+        auto *toolAction = toolBar->actions().first();
+        QVERIFY(menuAction != toolAction);
+        command->setCheckable(true);
+        command->setChecked(true);
+        command->setTextOverride(QStringLiteral("Open Project"));
+        QCOMPARE(findAction(subMenu(QStringLiteral("File")), QStringLiteral("Open Project")), menuAction);
+        QCOMPARE(toolAction->text(), QStringLiteral("Open Project"));
+        QVERIFY(menuAction->isChecked());
+        QVERIFY(toolAction->isChecked());
+    }
+
+    void testWidgetFactoryReceivesTheTargetParent() {
+        auto *owner = new QObject(context);
+        QVERIFY(QAK::WidgetActionBinder::registerWidgetFactory(context, QStringLiteral("test.status"), owner,
+            [](QWidget *parent) { return new QLabel(QStringLiteral("Ready"), parent); }));
+
+        auto *item = toolBar->actions().last();
+        QVERIFY(qobject_cast<QWidgetAction *>(item));
+        const auto *label = qobject_cast<QLabel *>(toolBar->widgetForAction(item));
+        QVERIFY(label);
+        QCOMPARE(label->text(), QStringLiteral("Ready"));
+        QCOMPARE(label->parentWidget(), toolBar);
+        delete owner;
+        QCOMPARE(contents(toolBar), QStringList({"Open File", "...", "About"}));
     }
 };
 

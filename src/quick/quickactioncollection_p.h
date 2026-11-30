@@ -1,34 +1,44 @@
-#ifndef QUICKACTIONCOLLECTION_P_H
-#define QUICKACTIONCOLLECTION_P_H
+#ifndef QACTIONKIT_QUICKACTIONCOLLECTION_P_H
+#define QACTIONKIT_QUICKACTIONCOLLECTION_P_H
 
-#include <QtCore/QObject>
+#include <QPointer>
+#include <QQmlListProperty>
+#include <QQmlParserStatus>
 #include <QtQmlIntegration/qqmlintegration.h>
-#include <QtQml/QQmlListProperty>
+
+#include <QAKCore/actioncontext.h>
 
 namespace QAK {
 
-    class QuickActionItem;
-    class QuickActionContext;
-    class QuickActionCollectionPrivate;
-
-    class QuickActionCollection : public QObject {
+    class QuickActionCollection : public QObject, public QQmlParserStatus {
         Q_OBJECT
+        Q_INTERFACES(QQmlParserStatus)
         QML_NAMED_ELEMENT(ActionCollection)
-        Q_PROPERTY(QQmlListProperty<QuickActionItem> data READ data)
-        Q_DECLARE_PRIVATE(QuickActionCollection)
         Q_CLASSINFO("DefaultProperty", "data")
+        Q_PROPERTY(QQmlListProperty<QObject> data READ data)
+        Q_PROPERTY(QAK::ActionContext *context READ context WRITE setContext NOTIFY contextChanged)
     public:
         explicit QuickActionCollection(QObject *parent = nullptr);
-        ~QuickActionCollection();
+        ~QuickActionCollection() override;
 
-        QQmlListProperty<QuickActionItem> data();
+        QQmlListProperty<QObject> data();
+        ActionContext *context() const;
+        void setContext(ActionContext *context);
+        void classBegin() override;
+        void componentComplete() override;
 
-        Q_INVOKABLE void registerToContext(QuickActionContext *context);
+    Q_SIGNALS:
+        void contextChanged();
 
     private:
-        QScopedPointer<QuickActionCollectionPrivate> d_ptr;
+        void registerItem(QObject *item);
+        void unregisterItem(QObject *item);
+
+        QPointer<ActionContext> m_context;
+        QList<QPointer<QObject>> m_items;
+        bool m_complete = false;
     };
 
 }
 
-#endif // QUICKACTIONCOLLECTION_P_H
+#endif

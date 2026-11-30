@@ -6,6 +6,7 @@
 #include <QtCore/QMap>
 #include <QtCore/QVector>
 #include <QtCore/QStringList>
+#include <QtGui/QAction>
 #include <QtGui/QKeySequence>
 
 #include <QAKCore/qakglobal.h>
@@ -170,6 +171,9 @@ namespace QAK {
         /// \note These are the defaults. \c ActionRegistry::actionShortcuts() returns the shortcuts
         ///       with the keymap of the user applied.
         QList<QKeySequence> shortcuts() const;
+
+        /// Returns the declared menu role or \c QAction::TextHeuristicRole if absent.
+        QAction::MenuRole menuRole() const;
 
         /// Returns the id of the catalog node this item belongs to.
         QString catalog() const;

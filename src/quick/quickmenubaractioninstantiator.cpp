@@ -1,47 +1,54 @@
 #include "quickmenubaractioninstantiator_p.h"
 
-#include <QtQml/QQmlInfo>
-
-#include <QtQuickTemplates2/private/qquickaction_p.h>
+#include <QQmlComponent>
 #include <QtQuickTemplates2/private/qquickmenu_p.h>
-#include <QtQuick/QQuickItem>
+#include <QtQuickTemplates2/private/qquickmenubar_p.h>
 
 namespace QAK {
 
-    void QuickMenuBarActionInstantiator::addToMenu(int index, QObject *object) {
-        auto menuBar = target();
-        if (!menuBar) {
-            return;
+    namespace {
+
+        bool acceptsMenuBarEntry(const ActionMenuModel::Entry &entry, QObject *payload) {
+            return entry.kind == ActionMenuModel::Submenu || qobject_cast<QQmlComponent *>(payload);
         }
-        if (auto submenu = qobject_cast<QQuickMenu *>(object)) {
-            QMetaObject::invokeMethod(menuBar, "insertMenu", index, submenu);
-        } else {
-            qmlWarning(this) << "QAK::QuickMenuBarActionInstantiator: Unknown object type"
-                          << object->metaObject()->className();
-            auto placeholderMenu = menuComponent()->create(menuComponent()->creationContext());
-            placeholderMenu->setParent(object);
-            QMetaObject::invokeMethod(menuBar, "insertMenu", index, placeholderMenu);
+
+        bool acceptsMenuBarObject(QObject *object) {
+            return qobject_cast<QQuickMenu *>(object);
         }
+
+        int menuBarObjectIndex(QObject *target, QObject *object) {
+            auto *menuBar = qobject_cast<QQuickMenuBar *>(target);
+            if (!menuBar) {
+                return -1;
+            }
+            for (int index = 0; index < menuBar->count(); ++index) {
+                if (object == menuBar->menuAt(index)) {
+                    return index;
+                }
+            }
+            return -1;
+        }
+
+        void insertMenuBarObject(QObject *target, int index, QObject *object) {
+            if (auto *menuBar = qobject_cast<QQuickMenuBar *>(target)) {
+                menuBar->insertMenu(index < 0 ? menuBar->count() : index, static_cast<QQuickMenu *>(object));
+            }
+        }
+
+        void takeMenuBarObject(QObject *target, int index, QObject *) {
+            if (auto *menuBar = qobject_cast<QQuickMenuBar *>(target)) {
+                menuBar->takeMenu(index);
+            }
+        }
+
     }
 
-    void QuickMenuBarActionInstantiator::removeFromMenu(int index, QObject *object) {
-        auto menuBar = target();
-        if (!menuBar) {
-            return;
-        }
-        if (auto submenu = qobject_cast<QQuickMenu *>(object)) {
-            QMetaObject::invokeMethod(menuBar, "removeMenu", submenu);
-        } else {
-            qmlWarning(this) << "QAK::QuickMenuBarActionInstantiator: Unknown object type"
-                          << object->metaObject()->className();
-            QMetaObject::invokeMethod(menuBar, "takeMenu", index);
-        }
-    }
-    
+    const QuickMenuBarActionInstantiator::TargetOperations QuickMenuBarActionInstantiator::s_targetOperations{
+        acceptsMenuBarEntry, acceptsMenuBarObject, menuBarObjectIndex, insertMenuBarObject, takeMenuBarObject,
+    };
+
     QuickMenuBarActionInstantiator::QuickMenuBarActionInstantiator(QObject *parent)
-        : AbstractQuickMenuActionInstantiator(parent) {
+        : AbstractQuickMenuActionInstantiator(s_targetOperations, parent) {
     }
-
-    QuickMenuBarActionInstantiator::~QuickMenuBarActionInstantiator() = default;
 
 }

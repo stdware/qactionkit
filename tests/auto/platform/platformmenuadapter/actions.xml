@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<actionExtension>
+    <version>1.0</version>
+    <id>org.qactionkit.test.platform</id>
+    <items>
+        <menu id="test.file" text="File" />
+        <action id="test.open" text="Open" />
+        <action id="test.about" text="About" menuRole="about" />
+    </items>
+    <layouts>
+        <menu id="test.file">
+            <action id="test.open" />
+            <action id="test.about" />
+        </menu>
+    </layouts>
+</actionExtension>

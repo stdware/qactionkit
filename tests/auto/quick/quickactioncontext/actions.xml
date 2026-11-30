@@ -8,10 +8,10 @@
         <action id="test.openFile" text="&amp;Open File" description="Open a file"
                 shortcut="Ctrl+O" />
         <action id="test.saveFile" text="Save File" />
-        <action id="test.exit" text="Exit" />
+        <action id="test.exit" text="Exit" triggerable="false" />
+        <action id="test.recent" text="Recent Files" triggerable="false" />
         <menu id="test.file" text="File" />
         <group id="test.fileActions" />
-        <menu id="test.recent" text="Recent Files" />
     </items>
 
     <layouts>
@@ -23,7 +23,7 @@
             </group>
             <!-- Redundant next to the separator of the group above -->
             <separator />
-            <menu id="test.recent" />
+            <action id="test.recent" />
             <action id="test.exit" />
         </menu>
     </layouts>

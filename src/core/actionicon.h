@@ -1,10 +1,16 @@
 #ifndef ACTIONICON_H
 #define ACTIONICON_H
 
+#include <functional>
+
 #include <QtCore/QJsonObject>
+#include <QtCore/QMetaType>
+#include <QtCore/QSize>
 #include <QtCore/QSharedData>
 #include <QtCore/QUrl>
+#include <QtGui/QColor>
 #include <QtGui/QIcon>
+#include <QtGui/QImage>
 
 #include <QAKCore/qakglobal.h>
 
@@ -14,8 +20,12 @@ namespace QAK {
 
     class QAK_CORE_EXPORT ActionIcon {
     public:
+        enum TintMode { Automatic, Original, SourceAlpha, MaskAlpha };
+        using ImageResolver = std::function<QImage(const QUrl &, const QSize &, qreal)>;
+
         ActionIcon();
         inline ActionIcon(const QUrl &url, QSize size = {});
+        explicit ActionIcon(const QIcon &icon);
         ~ActionIcon();
 
         ActionIcon(const ActionIcon &other);
@@ -29,8 +39,20 @@ namespace QAK {
 
         void addUrl(const QUrl &url, QSize size = {}, bool enabled = true, bool checked = false);
 
-        QIcon icon() const;
+        void setIcon(const QIcon &icon, bool enabled = true, bool checked = false);
+        QIcon icon(bool enabled = true, bool checked = false) const;
+        QImage image(const QSize &size, qreal dpr, bool enabled, bool checked) const;
         bool isNull() const;
+        bool operator==(const ActionIcon &other) const;
+        bool operator!=(const ActionIcon &other) const;
+
+        TintMode tintMode() const;
+        QColor tintColor() const;
+        void setTint(const QColor &color);
+        void setTintMask(const QUrl &mask, const QColor &color);
+        void setOriginal();
+        void clearTint();
+        void setImageResolver(ImageResolver resolver);
 
         QString currentColor() const;
         void setCurrentColor(const QString &color);
@@ -47,5 +69,7 @@ namespace QAK {
     }
 
 }
+
+Q_DECLARE_METATYPE(QAK::ActionIcon)
 
 #endif // ACTIONICON_H
