@@ -3,7 +3,7 @@ project(QAKCore
     LANGUAGES CXX
 )
 
-file(GLOB_RECURSE _src *.h *.cpp)
+file(GLOB_RECURSE _src CONFIGURE_DEPENDS *.h *.cpp)
 
 qak_add_library(${PROJECT_NAME} AUTOGEN
     SOURCES ${_src}

@@ -17,10 +17,11 @@
 namespace QAK {
 
     class ActionIconPrivate;
+    class ActionIconEngine;
 
     class QAK_CORE_EXPORT ActionIcon {
     public:
-        enum TintMode { Automatic, Original, SourceAlpha, MaskAlpha };
+        enum TintMode { Automatic, Original, SourceAlpha, MaskAlpha, ThemeAlpha };
         using ImageResolver = std::function<QImage(const QUrl &, const QSize &, qreal)>;
 
         ActionIcon();
@@ -49,6 +50,7 @@ namespace QAK {
         TintMode tintMode() const;
         QColor tintColor() const;
         void setTint(const QColor &color);
+        void setThemeTint();
         void setTintMask(const QUrl &mask, const QColor &color);
         void setOriginal();
         void clearTint();
@@ -62,6 +64,10 @@ namespace QAK {
 
     protected:
         QSharedDataPointer<ActionIconPrivate> d_ptr;
+
+    private:
+        friend class ActionIconEngine;
+        QImage tintedImage(const QSize &size, qreal dpr, bool enabled, bool checked, const QColor &themeColor) const;
     };
 
     inline ActionIcon::ActionIcon(const QUrl &url, QSize size) : ActionIcon() {

@@ -5,7 +5,13 @@ import QActionKit
 ActionCollection {
     RuntimeAction {
         actionId: "core.openFile"
-        onTriggered: console.log("Open file")
+        onTriggered: context => {
+            if (context.origin === TriggerContext.Shortcut) {
+                console.log("Open file", context.shortcut.toString())
+            } else {
+                console.log("Open file")
+            }
+        }
     }
 
     RuntimeAction {

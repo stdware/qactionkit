@@ -1,14 +1,21 @@
 #include "platformmenuadapter.h"
 #include "platformmenuadapter_p.h"
 
-#include <utility>
-
 #include <QGuiApplication>
 #include <QIcon>
 #include <QScopedValueRollback>
 #include <QWindow>
 #include <QtGui/qpa/qplatformtheme.h>
 #include <QtGui/private/qguiapplication_p.h>
+
+#if defined(Q_OS_LINUX) && __has_include(<QtGui/private/qdesktopunixservices_p.h>) && __has_include(<QtGui/private/qgenericunixtheme_p.h>)
+#  include <QtGui/private/qdesktopunixservices_p.h>
+#  include <QtGui/private/qgenericunixtheme_p.h>
+#  include <QtGui/qpa/qplatformintegration.h>
+#  define QAK_HAS_GENERIC_UNIX_THEME
+#endif
+
+#include <QAKCore/triggercontext.h>
 
 namespace QAK {
 
@@ -17,8 +24,9 @@ namespace QAK {
         if (source.isNull()) {
             return {};
         }
+        const auto mode = source.tintMode();
         if (QGuiApplication::platformName() != QStringLiteral("cocoa") ||
-            source.tintMode() != ActionIcon::Automatic) {
+            (mode != ActionIcon::Automatic && mode != ActionIcon::ThemeAlpha)) {
             return source.icon(entry.enabled, entry.checked);
         }
         if (source.url(entry.enabled, entry.checked).isEmpty()) {
@@ -35,29 +43,45 @@ namespace QAK {
         return icon;
     }
 
-    PlatformMenuBinding::PlatformMenuBinding(ActionMenuModel *model, QPlatformMenu *menu,
-                                             QPlatformMenuBar *bar, std::function<void()> changed, QObject *parent)
-        : QObject(parent), model(model), menu(menu), bar(bar), changed(std::move(changed)) {
-        observeActionView(model, this, [this] { update(); });
+    PlatformMenuBinding::PlatformMenuBinding(ActionMenuModel *model, QPlatformMenu *menu, QPlatformMenuBar *bar, QObject *parent)
+        : QObject(parent), model(model), menu(menu), bar(bar) {
+        observeActionView(model, this, [this](bool structureChanged, const QList<int> &rows) {
+            update(structureChanged, rows);
+        });
         connect(model, &QObject::destroyed, this, [this] { update(); });
-        connect(model, &ActionMenuModel::presentationChanged, this, [this] { update(); });
     }
 
     PlatformMenuBinding::~PlatformMenuBinding() {
         synchronize({});
     }
 
-    void PlatformMenuBinding::update() {
+    void PlatformMenuBinding::update(bool structureChanged, const QList<int> &rows) {
         dirty = true;
         if (updating) {
             return;
         }
         QScopedValueRollback<bool> guard(updating, true);
+        const auto syncTitle = [this] {
+            if (menu && model) {
+                const auto text = model->presentation().shortText;
+                if (menuText != text) {
+                    menuText = text;
+                    menu->setText(text);
+                }
+            }
+        };
+        if (!structureChanged) {
+            dirty = false;
+            syncTitle();
+            const auto applyRow = [this](const auto &item, const auto &previous) { apply(item, previous); };
+            if (updateActionViewRows(items, model, rows, applyRow) && !dirty) {
+                return;
+            }
+            dirty = true;
+        }
         while (dirty) {
             dirty = false;
-            if (menu && model) {
-                menu->setText(model->presentation().shortText);
-            }
+            syncTitle();
             const auto desired = actionViewItems(model, QByteArrayLiteral("platform"),
                 [this](const auto &entry, QObject *payload) {
                     using Model = ActionMenuModel;
@@ -69,9 +93,6 @@ namespace QAK {
                 });
             synchronize(desired);
         }
-        if (changed) {
-            changed();
-        }
     }
 
     void PlatformMenuBinding::synchronize(const QList<ActionViewItem> &desired) {
@@ -82,8 +103,8 @@ namespace QAK {
                                   return object;
                               },
                               [this](const auto &item, const auto &previous) { apply(item, previous); },
-                              [this](int row, QObject *object) { attach(row, object); },
-                              [this](int, QObject *object) { detach(object); },
+                              [this](int, QObject *object, int, int next) { attach(object, next); },
+                              [this](int, QObject *object, int) { detach(object); },
                               [this](const auto &item) {
                                   delete children.take(item.object);
                                   if (item.object != item.payload) {
@@ -105,7 +126,7 @@ namespace QAK {
             }
             sub->setParent(this);
             sub->setTag(reinterpret_cast<quintptr>(sub));
-            auto *binding = new PlatformMenuBinding(entry.submenu, sub, nullptr, changed, this);
+            auto *binding = new PlatformMenuBinding(entry.submenu, sub, nullptr, this);
             children.insert(sub, binding);
             binding->update();
             failed = failed || binding->failed;
@@ -130,7 +151,7 @@ namespace QAK {
             sub->setParent(native);
             sub->setTag(reinterpret_cast<quintptr>(sub));
             native->setMenu(sub);
-            auto *binding = new PlatformMenuBinding(entry.submenu, sub, nullptr, changed, this);
+            auto *binding = new PlatformMenuBinding(entry.submenu, sub, nullptr, this);
             children.insert(native, binding);
             binding->update();
             failed = failed || binding->failed;
@@ -141,7 +162,7 @@ namespace QAK {
             const QPointer<QPlatformMenuItem> proxy(native);
             connect(native, &QPlatformMenuItem::activated, this, [model, expected, position, proxy] {
                 if (model && expected && proxy) {
-                    model->trigger(position, expected);
+                    model->trigger(position, expected, TriggerContext(TriggerContext::Origin::PlatformMenu));
                 }
             }, Qt::QueuedConnection);
         }
@@ -154,9 +175,15 @@ namespace QAK {
         }
         const auto &entry = item.entry;
         const auto &presentation = entry.presentation;
-        const bool newIcon = previous.positionKey.isEmpty() || previous.presentation.icon != presentation.icon ||
+        const bool attached = !previous.positionKey.isEmpty();
+        const bool newIcon = !attached || previous.presentation.icon != presentation.icon ||
                              previous.enabled != entry.enabled || previous.checked != entry.checked;
+        const bool commonChanged = newIcon || previous.visible != entry.visible ||
+                                   previous.presentation.shortText != presentation.shortText;
         if (bar) {
+            if (!commonChanged) {
+                return;
+            }
             auto *sub = static_cast<QPlatformMenu *>(item.object.data());
             sub->setText(presentation.shortText);
             sub->setEnabled(entry.enabled);
@@ -164,10 +191,16 @@ namespace QAK {
             if (newIcon) {
                 sub->setIcon(platformMenuIcon(entry));
             }
-            if (bar->menuForTag(sub->tag()) == sub) {
+            if (attached) {
                 bar->syncMenu(sub);
             }
         } else {
+            const bool commandChanged = entry.kind == ActionMenuModel::Command &&
+                (previous.presentation.menuRole != presentation.menuRole ||
+                 previous.presentation.shortcuts.value(0) != presentation.shortcuts.value(0));
+            if (!commonChanged && previous.checkable == entry.checkable && !commandChanged) {
+                return;
+            }
             auto *native = static_cast<QPlatformMenuItem *>(item.object.data());
             native->setText(presentation.shortText);
             native->setEnabled(entry.enabled);
@@ -181,15 +214,28 @@ namespace QAK {
             native->setRole(entry.kind == ActionMenuModel::Command
                                 ? static_cast<QPlatformMenuItem::MenuRole>(presentation.menuRole)
                                 : QPlatformMenuItem::NoRole);
-            if (menu->menuItemForTag(native->tag()) == native) {
+#if QT_CONFIG(shortcut)
+            if (entry.kind == ActionMenuModel::Command) {
+                auto shortcut = presentation.shortcuts.value(0);
+                if (QGuiApplication::platformName() == QStringLiteral("cocoa")) {
+                    if (presentation.menuRole == QAction::QuitRole) {
+                        shortcut = QKeySequence(QKeySequence::Quit);
+                    } else if (presentation.menuRole == QAction::PreferencesRole) {
+                        shortcut = QKeySequence(QKeySequence::Preferences);
+                    }
+                }
+                native->setShortcut(shortcut);
+            }
+#endif
+            if (attached) {
                 menu->syncMenuItem(native);
             }
         }
     }
 
-    void PlatformMenuBinding::attach(int row, QObject *object) {
+    void PlatformMenuBinding::attach(QObject *object, int nextRow) {
         QObject *next = nullptr;
-        for (int i = row + 1; i < items.size() && !next; ++i) {
+        for (int i = nextRow; i < items.size() && !next; ++i) {
             next = items.at(i).object;
         }
         if (bar) {
@@ -207,44 +253,6 @@ namespace QAK {
         }
     }
 
-    void PlatformMenuBinding::assignShortcuts(QHash<QString, QKeySequence> &claims) {
-        for (const auto &item : std::as_const(items)) {
-            if (!item.object) {
-                continue;
-            }
-            if (auto *child = children.value(item.object)) {
-                child->assignShortcuts(claims);
-            } else if (!item.payload && item.entry.action && !item.entry.actionId.isEmpty()) {
-                auto *native = qobject_cast<QPlatformMenuItem *>(item.object.data());
-                if (!native) {
-                    continue;
-                }
-                QKeySequence sequence;
-                const auto &id = item.entry.actionId;
-                if (item.entry.enabled && !claims.contains(id)) {
-                    const auto shortcuts = item.entry.presentation.shortcuts;
-                    const auto role = item.entry.presentation.menuRole;
-                    if (role == QAction::QuitRole) {
-                        sequence = QKeySequence(QKeySequence::Quit);
-                    } else if (role == QAction::PreferencesRole) {
-                        sequence = QKeySequence(QKeySequence::Preferences);
-                    } else if (!shortcuts.isEmpty() && shortcuts.first().count() == 1) {
-                        sequence = shortcuts.first();
-                    }
-                    if (!sequence.isEmpty()) {
-                        claims.insert(id, sequence);
-                    }
-                }
-#if QT_CONFIG(shortcut)
-                native->setShortcut(sequence);
-#endif
-                if (menu) {
-                    menu->syncMenuItem(native);
-                }
-            }
-        }
-    }
-
     PlatformMenuAdapter::PlatformMenuAdapter(QObject *parent) : QObject(parent), d_ptr(new PlatformMenuAdapterPrivate) {
     }
 
@@ -259,18 +267,16 @@ namespace QAK {
             return false;
         }
         d_ptr->bar.reset(theme->createPlatformMenuBar());
+#ifdef QAK_HAS_GENERIC_UNIX_THEME
+        if (!d_ptr->bar && window &&
+            dynamic_cast<QDesktopUnixServices *>(QGuiApplicationPrivate::platformIntegration()->services())) {
+            d_ptr->bar.reset(QGenericUnixTheme().createPlatformMenuBar());
+        }
+#endif
         if (!d_ptr->bar) {
             return false;
         }
-        d_ptr->context = model->context();
-        auto updateShortcuts = [this] {
-            if (d_ptr->binding && d_ptr->context && QGuiApplication::platformName() == QStringLiteral("cocoa")) {
-                QHash<QString, QKeySequence> claims;
-                d_ptr->binding->assignShortcuts(claims);
-                d_ptr->context->setNativeShortcuts(this, claims);
-            }
-        };
-        d_ptr->binding.reset(new PlatformMenuBinding(model, nullptr, d_ptr->bar.data(), updateShortcuts, nullptr));
+        d_ptr->binding.reset(new PlatformMenuBinding(model, nullptr, d_ptr->bar.data(), nullptr));
         d_ptr->binding->update();
         if (d_ptr->binding->failed) {
             unbind();
@@ -293,7 +299,7 @@ namespace QAK {
         if (!d_ptr->menu) {
             return false;
         }
-        d_ptr->binding.reset(new PlatformMenuBinding(model, d_ptr->menu.data(), nullptr, {}, nullptr));
+        d_ptr->binding.reset(new PlatformMenuBinding(model, d_ptr->menu.data(), nullptr, nullptr));
         d_ptr->binding->update();
         if (d_ptr->binding->failed) {
             unbind();
@@ -316,10 +322,6 @@ namespace QAK {
 
     void PlatformMenuAdapter::unbind() {
         disconnect(d_ptr->windowDestroyed);
-        if (d_ptr->context) {
-            d_ptr->context->setNativeShortcuts(this, {});
-            d_ptr->context.clear();
-        }
         dismiss();
         d_ptr->binding.reset();
         d_ptr->bar.reset();

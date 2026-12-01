@@ -31,6 +31,8 @@ namespace QAK {
         void contextChanged();
 
     private:
+        void registerItems();
+        void unregisterItems();
         void registerItem(QObject *item);
         void unregisterItem(QObject *item);
 

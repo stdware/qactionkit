@@ -29,6 +29,11 @@ namespace QAK {
             QString id;
             QPointer<RuntimeMenu> menu;
 
+            bool operator==(const Entry &other) const {
+                return kind == other.kind && key == other.key && command == other.command &&
+                       id == other.id && menu == other.menu;
+            }
+
             static Entry action(const QString &key, RuntimeAction *command);
             static Entry actionReference(const QString &key, const QString &id);
             static Entry submenu(const QString &key, RuntimeMenu *menu);
@@ -62,12 +67,15 @@ namespace QAK {
     Q_SIGNALS:
         void changed();
         void entriesChanged();
+        void modelChanged(QPrivateSignal);
 
     private:
         friend class ActionContext;
         friend class ActionContextPrivate;
+        friend class RuntimeMenuPrivate;
         void setRegistered(bool registered);
         bool insertEntry(int index, const Entry &entry);
+        void notifyEntriesChanged();
 
         QScopedPointer<RuntimeMenuPrivate> d_ptr;
     };

@@ -37,7 +37,9 @@ namespace QAK {
         RuntimeAction *runtimeAction() const;
         QObject *instantiator() const;
 
+        QQuickIcon controlIcon() const;
         void setEntry(const ActionMenuModel::Entry &entry, QuickActionInstantiator *instantiator, QQmlEngine *engine);
+        void bindComponentInfo(ActionContext *context, const QString &id);
 
     Q_SIGNALS:
         void changed();
@@ -47,6 +49,7 @@ namespace QAK {
         void releaseImage();
 
         ActionMenuModel::Entry m_entry;
+        QMetaObject::Connection m_componentInfoConnection;
         QQuickIcon m_icon;
         QPointer<QQmlEngine> m_engine;
         QString m_imageId;

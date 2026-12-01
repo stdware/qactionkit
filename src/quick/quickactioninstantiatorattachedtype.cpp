@@ -4,15 +4,22 @@
 #include <QMutex>
 #include <QWindow>
 #include <QQuickImageProvider>
+#include <QtQml/qqml.h>
 
+#include <QAKCore/actioncontext.h>
 #include <QAKCore/actionextension.h>
 #include <QAKQuick/private/quickactioninstantiator_p.h>
+#include <QAKQuick/quickpresentation.h>
 
 namespace QAK {
 
     namespace {
 
         const QString imageProviderId = QStringLiteral("qactionkit-icons");
+
+        bool usesThemeColor(ActionIcon::TintMode mode) {
+            return mode == ActionIcon::Automatic || mode == ActionIcon::ThemeAlpha;
+        }
 
         class ActionIconProvider : public QQuickImageProvider {
         public:
@@ -82,6 +89,14 @@ namespace QAK {
     }
 
     QQuickIcon QuickActionInstantiatorAttachedType::icon() const {
+        auto icon = m_icon;
+        if (usesThemeColor(m_entry.presentation.icon.tintMode())) {
+            icon.setColor(QColor());
+        }
+        return icon;
+    }
+
+    QQuickIcon QuickActionInstantiatorAttachedType::controlIcon() const {
         return m_icon;
     }
 
@@ -123,7 +138,7 @@ namespace QAK {
         const auto mode = icon.tintMode();
         if (!url.isEmpty() && mode != ActionIcon::MaskAlpha) {
             m_icon.setSource(url);
-            if (mode != ActionIcon::Automatic) {
+            if (!usesThemeColor(mode)) {
                 m_icon.setColor(mode == ActionIcon::SourceAlpha ? icon.tintColor() : Qt::transparent);
             }
         } else if (engine) {
@@ -139,7 +154,7 @@ namespace QAK {
                 m_engine = engine;
                 m_imageId = images->add(image);
                 m_icon.setSource(QUrl(QStringLiteral("image://") + imageProviderId + QLatin1Char('/') + m_imageId));
-                if (mode != ActionIcon::Automatic) {
+                if (!usesThemeColor(mode)) {
                     m_icon.setColor(Qt::transparent);
                 }
             }
@@ -165,6 +180,27 @@ namespace QAK {
         }
         if (changed) {
             Q_EMIT this->changed();
+        }
+    }
+
+    void QuickActionInstantiatorAttachedType::bindComponentInfo(ActionContext *context, const QString &id) {
+        disconnect(m_componentInfoConnection);
+        const auto update = [this, context, id] {
+            ActionMenuModel::Entry entry;
+            entry.kind = ActionMenuModel::Component;
+            entry.actionId = id;
+            entry.presentation = context->presentation(id);
+            setEntry(entry, nullptr, qmlEngine(parent()));
+        };
+        m_componentInfoConnection = connect(context, &ActionContext::presentationChanged, this, update);
+        update();
+    }
+
+    void attachQuickComponentInfo(ActionContext *context, const QString &id, QObject *object) {
+        if (context && object) {
+            auto *attached = qobject_cast<QuickActionInstantiatorAttachedType *>(
+                qmlAttachedPropertiesObject<QuickActionInstantiator>(object));
+            attached->bindComponentInfo(context, id);
         }
     }
 

@@ -4,6 +4,7 @@
 #include <QtQmlIntegration/qqmlintegration.h>
 
 #include <QAKCore/actioncontext.h>
+#include <QAKCore/triggercontext.h>
 
 namespace QAK {
 
@@ -37,6 +38,22 @@ namespace QAK {
         QML_FOREIGN(ActionPresentation)
         QML_VALUE_TYPE(actionPresentation)
     };
+
+    struct QuickTriggerContextType {
+        Q_GADGET
+        QML_FOREIGN(TriggerContext)
+        QML_VALUE_TYPE(triggerContext)
+    };
+
+    struct TriggerContextEnums : TriggerContext {
+        Q_GADGET
+    };
+
+    namespace QuickTriggerContextEnums {
+        Q_NAMESPACE
+        QML_NAMED_ELEMENT(TriggerContext)
+        QML_FOREIGN_NAMESPACE(TriggerContextEnums)
+    }
 
 }
 

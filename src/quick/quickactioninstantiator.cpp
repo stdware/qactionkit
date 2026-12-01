@@ -3,13 +3,17 @@
 
 #include <algorithm>
 
+#include <QMetaObject>
 #include <QScopedValueRollback>
 #include <QQmlInfo>
 #include <QtQml/qqml.h>
 #include <QtQuick/QQuickItem>
 #include <QtQuickTemplates2/private/qquickaction_p.h>
 #include <QtQuickTemplates2/private/qquickmenu_p.h>
+#include <QtQuickTemplates2/private/qquickmenuitem_p.h>
+#include <qquickaction_p_p.h>
 
+#include <QAKCore/triggercontext.h>
 #include <QAKQuick/private/quickmenuactioninstantiator_p.h>
 
 namespace QAK {
@@ -27,7 +31,9 @@ namespace QAK {
             return;
         }
         observer.reset(new QObject);
-        observeActionView(model, observer.data(), [this] { update(); });
+        observeActionView(model, observer.data(), [this](bool structureChanged, const QList<int> &rows) {
+            update(structureChanged, rows);
+        });
         QObject::connect(model, &QObject::destroyed, observer.data(), [this] { update(); });
         if (target) {
             QObject::connect(target, &QObject::destroyed, observer.data(), [this] { update(); });
@@ -66,12 +72,19 @@ namespace QAK {
         return object;
     }
 
-    void QuickActionInstantiatorPrivate::update() {
+    void QuickActionInstantiatorPrivate::update(bool structureChanged, const QList<int> &rows) {
         dirty = true;
         if (updating) {
             return;
         }
         QScopedValueRollback<bool> guard(updating, true);
+        if (!structureChanged && (!targetOperations || target)) {
+            dirty = false;
+            if (updateActionViewRows(items, model, rows, [this](const auto &item, const auto &) { apply(item); }) && !dirty) {
+                return;
+            }
+            dirty = true;
+        }
         while (dirty) {
             dirty = false;
             const auto desired = (!targetOperations || target)
@@ -89,8 +102,8 @@ namespace QAK {
         synchronizeActionView(items, desired,
                               [this](const auto &item) { return create(item); },
                               [this](const auto &item, const auto &) { apply(item); },
-                              [this](int row, QObject *object) { attach(row, object); },
-                              [this](int row, QObject *object) { detach(row, object); },
+                              [this](int, QObject *object, int index, int next) { attach(object, index, next); },
+                              [this](int, QObject *object, int index) { detach(object, index); },
                               [](const auto &item) { item.object->deleteLater(); });
     }
 
@@ -125,13 +138,23 @@ namespace QAK {
             const auto key = entry.positionKey;
             const auto model = this->model;
             QObject::connect(action, &QQuickAction::triggered, q, [model, key, runtime, action](QObject *source) {
-                const QPointer<QQuickAction> guard(action);
-                if (model && runtime) {
-                    model->trigger(key, runtime, source ? source : action);
+                const TriggerContext context(TriggerContext::Origin::Application, source ? source : action);
+                const auto dispatch = [model, key, runtime, proxy = QPointer<QQuickAction>(action), context] {
+                    if (model && runtime) {
+                        model->trigger(key, runtime, context);
+                    }
+                    if (proxy && runtime) {
+                        proxy->setChecked(runtime->isChecked());
+                    }
+                };
+                const auto *menuItem = qobject_cast<QQuickMenuItem *>(source);
+                const auto *menu = menuItem ? menuItem->menu() : nullptr;
+                if (model && menu && menu->isVisible() && !menuItem->subMenu() && menuItem->action() == action) {
+                    // The menu starts dismissal after the action signal handler returns.
+                    QMetaObject::invokeMethod(model.data(), dispatch, Qt::QueuedConnection);
+                    return;
                 }
-                if (guard && runtime) {
-                    action->setChecked(runtime->isChecked());
-                }
+                dispatch();
             });
             object = action;
         }
@@ -163,34 +186,42 @@ namespace QAK {
             action->setEnabled(entry.enabled);
             action->setCheckable(entry.checkable);
             action->setChecked(entry.checked);
-            action->setIcon(attached->icon());
+            action->setIcon(attached->controlIcon());
+#if QT_CONFIG(shortcut)
+            const auto shortcut = entry.presentation.shortcuts.value(0);
+            const auto shortcutText = shortcut.toString();
+            auto *actionPrivate = QQuickActionPrivate::get(action);
+            if (actionPrivate->vshortcut.toString() != shortcutText) {
+                // QML reads vshortcut. Shortcut registration uses keySequence.
+                actionPrivate->vshortcut = shortcutText;
+                Q_EMIT action->shortcutChanged(shortcut);
+            }
+#endif
         } else if (auto *menu = qobject_cast<QQuickMenu *>(item.object.data())) {
             menu->setTitle(entry.presentation.shortText);
             menu->setEnabled(entry.enabled);
-            menu->setIcon(attached->icon());
+            auto icon = attached->controlIcon();
+            icon.setSource(icon.source());
+            menu->setIcon(icon.resolve(menu->icon()));
         }
     }
 
-    int QuickActionInstantiatorPrivate::countBefore(int row) const {
-        return std::count_if(items.cbegin(), items.cbegin() + row, [](const auto &item) { return bool(item.object); });
-    }
-
-    void QuickActionInstantiatorPrivate::attach(int row, QObject *object) {
+    void QuickActionInstantiatorPrivate::attach(QObject *object, int objectIndex, int nextRow) {
         Q_Q(QuickActionInstantiator);
         if (target && targetOperations) {
             int index = -1;
-            for (int next = row + 1; next < items.size() && index == -1; ++next) {
+            for (int next = nextRow; next < items.size() && index == -1; ++next) {
                 if (items.at(next).object) {
                     index = targetOperations->indexOf(target, items.at(next).object);
                 }
             }
             targetOperations->insert(target, index, object);
         }
-        Q_EMIT q->objectAdded(countBefore(row), object);
+        Q_EMIT q->objectAdded(objectIndex, object);
         Q_EMIT q->countChanged();
     }
 
-    void QuickActionInstantiatorPrivate::detach(int row, QObject *object) {
+    void QuickActionInstantiatorPrivate::detach(QObject *object, int objectIndex) {
         Q_Q(QuickActionInstantiator);
         if (target && targetOperations) {
             const auto index = targetOperations->indexOf(target, object);
@@ -198,7 +229,7 @@ namespace QAK {
                 targetOperations->take(target, index, object);
             }
         }
-        Q_EMIT q->objectRemoved(countBefore(row), object);
+        Q_EMIT q->objectRemoved(objectIndex, object);
         Q_EMIT q->countChanged();
     }
 
@@ -265,7 +296,9 @@ namespace QAK {
     }
 
     int QuickActionInstantiator::count() const {
-        return d_ptr->countBefore(d_ptr->items.size());
+        return std::count_if(d_ptr->items.cbegin(), d_ptr->items.cend(), [](const auto &item) {
+            return bool(item.object);
+        });
     }
 
     QObject *QuickActionInstantiator::objectAt(int index) const {

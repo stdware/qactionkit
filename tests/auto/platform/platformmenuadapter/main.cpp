@@ -6,6 +6,7 @@
 #include <QImage>
 #include <QPixmap>
 #include <QScopedValueRollback>
+#include <QShortcut>
 #include <QWindow>
 #include <QtTest/QtTest>
 #include <QtGui/qpa/qplatformmenu.h>
@@ -265,6 +266,10 @@ private Q_SLOTS:
         QCOMPARE(activated.count(), 0);
         QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
         QCOMPARE(activated.count(), 1);
+        const auto trigger = activated.first().first().value<QAK::TriggerContext>();
+        QCOMPARE(trigger.origin(), QAK::TriggerContext::Origin::PlatformMenu);
+        QCOMPARE(trigger.source(), nullptr);
+        QVERIFY(trigger.shortcut().isEmpty());
 
         Q_EMIT firstItem->activated();
         QVERIFY(root.removeEntry(QStringLiteral("one")));
@@ -409,6 +414,57 @@ private Q_SLOTS:
         QCOMPARE(theme.bar->menus.size(), 1);
         adapter.unbind();
         QVERIFY(!theme.bar);
+    }
+
+    void platformMenusKeepCoreShortcuts() {
+        RecordingTheme theme;
+        const QScopedValueRollback<QPlatformTheme *> themeGuard(QGuiApplicationPrivate::platform_theme, &theme);
+        QString cocoa = QStringLiteral("cocoa");
+        const QScopedValueRollback<QString *> platformGuard(QGuiApplicationPrivate::platform_name, &cocoa);
+        QWindow window;
+        QAK::ActionRegistry registry;
+        registry.setExtensions({platformActions()});
+        QAK::ActionContext context(&registry, nullptr);
+        QAK::RuntimeAction open;
+        QAK::RuntimeMenu root;
+        QAK::RuntimeMenu file;
+        using Entry = QAK::RuntimeMenu::Entry;
+
+        open.setActionId(QStringLiteral("test.open"));
+        root.setActionId(QStringLiteral("test.bar"));
+        const QKeySequence primary(QStringLiteral("Ctrl+O"));
+        const QKeySequence alternate(QStringLiteral("Ctrl+Shift+O"));
+        const QList<QKeySequence> shortcuts{primary, alternate};
+        registry.setShortcuts(open.actionId(), shortcuts);
+        context.setShortcutHost(&window);
+        QVERIFY(context.registerAction(&open));
+        QVERIFY(file.setEntries({Entry::actionReference(QStringLiteral("open"), open.actionId())}));
+        QVERIFY(root.setEntries({Entry::submenu(QStringLiteral("file"), &file)}));
+        QVERIFY(context.registerMenu(&root));
+
+        const auto coreShortcuts = window.findChildren<QShortcut *>();
+        QCOMPARE(coreShortcuts.size(), 1);
+        auto *coreShortcut = coreShortcuts.first();
+        QCOMPARE(coreShortcut->keys(), shortcuts);
+
+        QAK::PlatformMenuAdapter adapter;
+        QVERIFY(adapter.bindPopup(context.layoutModel(QStringLiteral("test.file"))));
+        QCOMPARE(theme.menus.last()->itemAt(0)->shortcut, primary);
+        QCOMPARE(coreShortcut->keys(), shortcuts);
+
+        QVERIFY(adapter.bindMenuBar(&window, context.menuModel(root.actionId())));
+        auto *fileMenu = static_cast<RecordingMenu *>(theme.bar->menus.first());
+        QCOMPARE(fileMenu->itemAt(0)->shortcut, primary);
+        QCOMPARE(coreShortcut->keys(), shortcuts);
+
+        const QList<QKeySequence> overrideShortcuts{alternate, primary};
+        registry.setShortcuts(open.actionId(), overrideShortcuts);
+        registry.updateContext(QAK::AE_Keymap);
+        QCOMPARE(fileMenu->itemAt(0)->shortcut, alternate);
+        QCOMPARE(coreShortcut->keys(), overrideShortcuts);
+
+        adapter.unbind();
+        QCOMPARE(coreShortcut->keys(), overrideShortcuts);
     }
 
     void reportsUnavailablePlatformFactories() {

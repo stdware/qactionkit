@@ -1,9 +1,7 @@
 #include "runtimemenu.h"
 #include "runtimemenu_p.h"
 
-#include <algorithm>
-
-#include <QSet>
+#include <utility>
 
 namespace QAK {
 
@@ -23,7 +21,46 @@ namespace QAK {
         return {Separator, key, {}, {}, {}};
     }
 
-    RuntimeMenu::RuntimeMenu(QObject *parent) : QObject(parent), d_ptr(new RuntimeMenuPrivate) {
+    RuntimeMenuPrivate::RuntimeMenuPrivate(RuntimeMenu *menu) : q_ptr(menu) {
+    }
+
+    void RuntimeMenuPrivate::connectChild(QObject *child, qsizetype references) {
+        auto &watch = children[child];
+        if (watch.references == 0) {
+            if (auto *command = qobject_cast<RuntimeAction *>(child)) {
+                watch.connections.append(QObject::connect(command, &RuntimeAction::changed, q_ptr, &RuntimeMenu::changed));
+            } else if (auto *menu = qobject_cast<RuntimeMenu *>(child)) {
+                watch.connections.append(QObject::connect(menu, &RuntimeMenu::changed, q_ptr, &RuntimeMenu::changed));
+                watch.connections.append(QObject::connect(menu, &RuntimeMenu::modelChanged, q_ptr, &RuntimeMenu::modelChanged));
+            }
+            watch.connections.append(QObject::connect(child, &QObject::destroyed, q_ptr, [this, child] {
+                children.remove(child);
+                if (entries.removeIf([this](const auto &entry) {
+                        const bool expired = (entry.kind == RuntimeMenu::Entry::Action && !entry.command) ||
+                                             (entry.kind == RuntimeMenu::Entry::Submenu && !entry.menu);
+                        if (expired) {
+                            keys.remove(entry.key);
+                        }
+                        return expired;
+                    })) {
+                    q_ptr->notifyEntriesChanged();
+                }
+            }));
+        }
+        watch.references += references;
+    }
+
+    void RuntimeMenuPrivate::disconnectChild(QObject *child) {
+        auto it = children.find(child);
+        if (it != children.end() && --it->references == 0) {
+            for (const auto &connection : std::as_const(it->connections)) {
+                QObject::disconnect(connection);
+            }
+            children.erase(it);
+        }
+    }
+
+    RuntimeMenu::RuntimeMenu(QObject *parent) : QObject(parent), d_ptr(new RuntimeMenuPrivate(this)) {
     }
 
     RuntimeMenu::~RuntimeMenu() = default;
@@ -46,6 +83,7 @@ namespace QAK {
     void RuntimeMenu::setEnabled(bool enabled) {
         if (d_ptr->enabled != enabled) {
             d_ptr->enabled = enabled;
+            Q_EMIT modelChanged(QPrivateSignal());
             Q_EMIT changed();
         }
     }
@@ -57,6 +95,7 @@ namespace QAK {
     void RuntimeMenu::setVisible(bool visible) {
         if (d_ptr->visible != visible) {
             d_ptr->visible = visible;
+            Q_EMIT modelChanged(QPrivateSignal());
             Q_EMIT changed();
         }
     }
@@ -68,6 +107,7 @@ namespace QAK {
     void RuntimeMenu::setTextOverride(const QVariant &text) {
         if (d_ptr->text != text) {
             d_ptr->text = text;
+            Q_EMIT modelChanged(QPrivateSignal());
             Q_EMIT changed();
         }
     }
@@ -83,6 +123,7 @@ namespace QAK {
     void RuntimeMenu::setIconOverrideValue(const QVariant &icon) {
         if (d_ptr->icon != icon) {
             d_ptr->icon = icon;
+            Q_EMIT modelChanged(QPrivateSignal());
             Q_EMIT changed();
         }
     }
@@ -107,45 +148,63 @@ namespace QAK {
         return false;
     }
 
+    static QObject *entryChild(const RuntimeMenu::Entry &entry) {
+        if (entry.kind == RuntimeMenu::Entry::Action) {
+            return entry.command;
+        }
+        if (entry.kind == RuntimeMenu::Entry::Submenu) {
+            return entry.menu;
+        }
+        return nullptr;
+    }
+
+    static bool isValidEntry(const RuntimeMenu::Entry &entry, const RuntimeMenu *parent,
+                             QSet<const RuntimeMenu *> &visited) {
+        using Entry = RuntimeMenu::Entry;
+        switch (entry.kind) {
+            case Entry::Action: return bool(entry.command);
+            case Entry::ActionReference: return !entry.id.isEmpty();
+            case Entry::Submenu: return entry.menu && !containsMenu(entry.menu, parent, visited);
+            case Entry::Separator: return true;
+        }
+        return false;
+    }
+
     bool RuntimeMenu::setEntries(const QList<Entry> &entries) {
+        if (d_ptr->entries == entries) {
+            return true;
+        }
         QSet<QString> keys;
         QSet<const RuntimeMenu *> visited;
+        QHash<QObject *, qsizetype> children;
+        keys.reserve(entries.size());
         for (const auto &entry : entries) {
-            if (entry.key.isEmpty() || keys.contains(entry.key) ||
-                (entry.kind == Entry::Action && !entry.command) ||
-                (entry.kind == Entry::ActionReference && entry.id.isEmpty()) ||
-                (entry.kind == Entry::Submenu && (!entry.menu || containsMenu(entry.menu, this, visited)))) {
+            if (entry.key.isEmpty() || keys.contains(entry.key) || !isValidEntry(entry, this, visited)) {
                 return false;
             }
             keys.insert(entry.key);
+            if (auto *child = entryChild(entry)) {
+                ++children[child];
+            }
         }
-        for (const auto &connection : d_ptr->connections) {
-            disconnect(connection);
+        for (auto it = d_ptr->children.begin(); it != d_ptr->children.end();) {
+            const auto references = children.take(it.key());
+            if (references) {
+                it->references = references;
+                ++it;
+            } else {
+                for (const auto &connection : std::as_const(it->connections)) {
+                    disconnect(connection);
+                }
+                it = d_ptr->children.erase(it);
+            }
         }
-        d_ptr->connections.clear();
+        for (auto it = children.cbegin(); it != children.cend(); ++it) {
+            d_ptr->connectChild(it.key(), it.value());
+        }
         d_ptr->entries = entries;
-        for (const auto &entry : entries) {
-            QObject *object = nullptr;
-            if (entry.command) {
-                object = entry.command;
-                d_ptr->connections.append(connect(entry.command, &RuntimeAction::changed, this, &RuntimeMenu::changed));
-            } else if (entry.menu) {
-                object = entry.menu;
-                d_ptr->connections.append(connect(entry.menu, &RuntimeMenu::changed, this, &RuntimeMenu::changed));
-            }
-            if (object) {
-                d_ptr->connections.append(connect(object, &QObject::destroyed, this, [this] {
-                    auto entries = d_ptr->entries;
-                    entries.removeIf([](const Entry &entry) {
-                        return (entry.kind == Entry::Action && !entry.command) ||
-                               (entry.kind == Entry::Submenu && !entry.menu);
-                    });
-                    setEntries(entries);
-                }));
-            }
-        }
-        Q_EMIT entriesChanged();
-        Q_EMIT changed();
+        d_ptr->keys = std::move(keys);
+        notifyEntriesChanged();
         return true;
     }
 
@@ -154,12 +213,18 @@ namespace QAK {
     }
 
     bool RuntimeMenu::insertEntry(int index, const Entry &entry) {
-        if (index < 0 || index > count()) {
+        QSet<const RuntimeMenu *> visited;
+        if (index < 0 || index > count() || entry.key.isEmpty() || d_ptr->keys.contains(entry.key) ||
+            !isValidEntry(entry, this, visited)) {
             return false;
         }
-        auto entries = d_ptr->entries;
-        entries.insert(index, entry);
-        return setEntries(entries);
+        d_ptr->entries.insert(index, entry);
+        d_ptr->keys.insert(entry.key);
+        if (auto *child = entryChild(entry)) {
+            d_ptr->connectChild(child);
+        }
+        notifyEntriesChanged();
+        return true;
     }
 
     bool RuntimeMenu::insertAction(int index, const QString &key, RuntimeAction *command) {
@@ -179,11 +244,28 @@ namespace QAK {
     }
 
     bool RuntimeMenu::removeEntry(const QString &key) {
-        auto entries = d_ptr->entries;
-        if (entries.removeIf([&key](const Entry &entry) { return entry.key == key; }) == 0) {
+        if (!d_ptr->keys.remove(key)) {
             return false;
         }
-        return setEntries(entries);
+        qsizetype index = d_ptr->entries.size() - 1;
+        if (d_ptr->entries.at(index).key != key) {
+            index = 0;
+            while (d_ptr->entries.at(index).key != key) {
+                ++index;
+            }
+        }
+        const auto entry = d_ptr->entries.takeAt(index);
+        if (auto *child = entryChild(entry)) {
+            d_ptr->disconnectChild(child);
+        }
+        notifyEntriesChanged();
+        return true;
+    }
+
+    void RuntimeMenu::notifyEntriesChanged() {
+        Q_EMIT entriesChanged();
+        Q_EMIT modelChanged(QPrivateSignal());
+        Q_EMIT changed();
     }
 
     void RuntimeMenu::setRegistered(bool registered) {

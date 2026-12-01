@@ -9,6 +9,7 @@ qak_add_library(${PROJECT_NAME} AUTOGEN
     SOURCES ${_src}
     FEATURES cxx_std_17
     QT_LINKS Core Gui Widgets
+    QT_INCLUDE_PRIVATE Core Gui Widgets
     LINKS QAKCore
     INCLUDE_PRIVATE *
     PREFIX QAK_WIDGETS

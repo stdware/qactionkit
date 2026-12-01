@@ -60,7 +60,9 @@ void MainWindow::initActions() {
         if (info && info->isCommand()) {
             auto *action = new QAK::RuntimeAction(this);
             action->setActionId(id);
-            connect(action, &QAK::RuntimeAction::triggered, this, [id] { qInfo() << id; });
+            connect(action, &QAK::RuntimeAction::triggered, this, [id](const QAK::TriggerContext &context) {
+                qInfo() << id << context.origin() << context.shortcut();
+            });
             m_actionContext->registerAction(action);
         }
     }

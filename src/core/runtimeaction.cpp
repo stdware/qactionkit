@@ -8,12 +8,14 @@ namespace QAK {
 
     RuntimeAction::~RuntimeAction() = default;
 
-    static void setValue(RuntimeAction *action, QVariant &current, const QVariant &value) {
+    static void setValue(RuntimeAction *action, QVariant &current, const QVariant &value,
+                         void (RuntimeAction::*propertyChanged)()) {
         const QVariant overrideValue = value.isNull() ? QVariant() : value;
         if (current == overrideValue) {
             return;
         }
         current = overrideValue;
+        Q_EMIT (action->*propertyChanged)();
         Q_EMIT action->changed();
     }
 
@@ -24,6 +26,7 @@ namespace QAK {
     void RuntimeAction::setActionId(const QString &id) {
         if (d_ptr->registrations == 0 && d_ptr->id != id) {
             d_ptr->id = id;
+            Q_EMIT actionIdChanged();
             Q_EMIT changed();
         }
     }
@@ -35,6 +38,7 @@ namespace QAK {
     void RuntimeAction::setEnabled(bool enabled) {
         if (d_ptr->enabled != enabled) {
             d_ptr->enabled = enabled;
+            Q_EMIT enabledChanged();
             Q_EMIT changed();
         }
     }
@@ -46,6 +50,7 @@ namespace QAK {
     void RuntimeAction::setVisible(bool visible) {
         if (d_ptr->visible != visible) {
             d_ptr->visible = visible;
+            Q_EMIT visibleChanged();
             Q_EMIT changed();
         }
     }
@@ -56,7 +61,12 @@ namespace QAK {
 
     void RuntimeAction::setCheckable(bool checkable) {
         if (d_ptr->checkable != checkable) {
+            const bool checkedChanges = d_ptr->checked;
             d_ptr->checkable = checkable;
+            Q_EMIT checkableChanged();
+            if (checkedChanges) {
+                Q_EMIT checkedChanged();
+            }
             Q_EMIT changed();
         }
     }
@@ -68,6 +78,9 @@ namespace QAK {
     void RuntimeAction::setChecked(bool checked) {
         if (d_ptr->checked != checked) {
             d_ptr->checked = checked;
+            if (d_ptr->checkable) {
+                Q_EMIT checkedChanged();
+            }
             Q_EMIT changed();
         }
     }
@@ -77,7 +90,7 @@ namespace QAK {
     }
 
     void RuntimeAction::setTextOverride(const QVariant &text) {
-        setValue(this, d_ptr->text, text);
+        setValue(this, d_ptr->text, text, &RuntimeAction::textOverrideChanged);
     }
 
     QVariant RuntimeAction::shortTextOverride() const {
@@ -85,7 +98,7 @@ namespace QAK {
     }
 
     void RuntimeAction::setShortTextOverride(const QVariant &text) {
-        setValue(this, d_ptr->shortText, text);
+        setValue(this, d_ptr->shortText, text, &RuntimeAction::shortTextOverrideChanged);
     }
 
     QVariant RuntimeAction::descriptionOverride() const {
@@ -93,7 +106,7 @@ namespace QAK {
     }
 
     void RuntimeAction::setDescriptionOverride(const QVariant &text) {
-        setValue(this, d_ptr->description, text);
+        setValue(this, d_ptr->description, text, &RuntimeAction::descriptionOverrideChanged);
     }
 
     QVariant RuntimeAction::categoryOverride() const {
@@ -101,7 +114,7 @@ namespace QAK {
     }
 
     void RuntimeAction::setCategoryOverride(const QVariant &text) {
-        setValue(this, d_ptr->category, text);
+        setValue(this, d_ptr->category, text, &RuntimeAction::categoryOverrideChanged);
     }
 
     QStringList RuntimeAction::keywords() const {
@@ -111,6 +124,7 @@ namespace QAK {
     void RuntimeAction::setKeywords(const QStringList &keywords) {
         if (d_ptr->keywords != keywords) {
             d_ptr->keywords = keywords;
+            Q_EMIT keywordsChanged();
             Q_EMIT changed();
         }
     }
@@ -128,7 +142,7 @@ namespace QAK {
     }
 
     void RuntimeAction::setIconOverrideValue(const QVariant &icon) {
-        setValue(this, d_ptr->icon, icon);
+        setValue(this, d_ptr->icon, icon, &RuntimeAction::iconOverrideChanged);
     }
 
     std::optional<QAction::MenuRole> RuntimeAction::menuRoleOverride() const {
@@ -138,6 +152,7 @@ namespace QAK {
     void RuntimeAction::setMenuRoleOverride(std::optional<QAction::MenuRole> role) {
         if (d_ptr->menuRoleOverride != role) {
             d_ptr->menuRoleOverride = role;
+            Q_EMIT menuRoleOverrideChanged();
             Q_EMIT changed();
         }
     }
@@ -163,11 +178,12 @@ namespace QAK {
         }
     }
 
-    bool RuntimeAction::trigger(QObject *source) {
+    bool RuntimeAction::trigger(TriggerContext context) {
         if (!isEnabled()) {
             return false;
         }
-        Q_EMIT triggered(source, isCheckable() && !isChecked());
+        context.m_requestedChecked = isCheckable() && !isChecked();
+        Q_EMIT triggered(context);
         return true;
     }
 

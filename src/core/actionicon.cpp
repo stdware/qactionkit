@@ -4,9 +4,11 @@
 
 #include <QtCore/QAtomicInteger>
 #include <QtCore/QJsonArray>
+#include <QtGui/QGuiApplication>
 #include <QtGui/QIconEngine>
 #include <QtGui/QImageReader>
 #include <QtGui/QPainter>
+#include <QtGui/QPalette>
 #include <QtGui/QPixmap>
 #include <QtGui/QPixmapCache>
 
@@ -107,7 +109,21 @@ namespace QAK {
         return image;
     }
 
+    static QColor themeTintColor(bool enabled, QIcon::Mode mode = QIcon::Normal) {
+        const auto palette = QGuiApplication::palette();
+        if (!enabled) {
+            return palette.color(QPalette::Disabled, QPalette::Text);
+        }
+        const auto role = mode == QIcon::Selected ? QPalette::HighlightedText : QPalette::Text;
+        return palette.color(QPalette::Active, role);
+    }
+
     QImage ActionIcon::image(const QSize &size, qreal dpr, bool enabled, bool checked) const {
+        const auto color = tintMode() == ThemeAlpha ? themeTintColor(enabled) : QColor();
+        return tintedImage(size, dpr, enabled, checked, color);
+    }
+
+    QImage ActionIcon::tintedImage(const QSize &size, qreal dpr, bool enabled, bool checked, const QColor &themeColor) const {
         const auto &source = d_ptr->source(enabled, checked);
         const QSize request = size.isEmpty() ? (source.size.isEmpty() ? QSize(16, 16) : source.size) : size;
         QImage image = source.icon.isNull()
@@ -120,8 +136,8 @@ namespace QAK {
         }
 
         image = image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
-        const auto color = tintColor();
-        if (mode == SourceAlpha) {
+        const auto color = mode == ThemeAlpha ? themeColor : tintColor();
+        if (mode == SourceAlpha || mode == ThemeAlpha) {
             QPainter painter(&image);
             painter.setCompositionMode(QPainter::CompositionMode_SourceIn);
             painter.fillRect(QRectF(QPointF(), image.deviceIndependentSize()), color);
@@ -162,12 +178,18 @@ namespace QAK {
             return scaledPixmap(size, mode, state, 1);
         }
 
-        QPixmap scaledPixmap(const QSize &size, QIcon::Mode, QIcon::State, qreal scale) override {
-            const auto key = QStringLiteral("QActionKit/%1/%2x%3/%4")
+        QPixmap scaledPixmap(const QSize &size, QIcon::Mode mode, QIcon::State, qreal scale) override {
+            const bool themeTint = m_icon.tintMode() == ActionIcon::ThemeAlpha;
+            const bool enabled = m_enabled && (!themeTint || mode != QIcon::Disabled);
+            const auto color = themeTint ? themeTintColor(enabled, mode) : QColor();
+            auto key = QStringLiteral("QActionKit/%1/%2x%3/%4")
                 .arg(m_id).arg(size.width()).arg(size.height()).arg(scale, 0, 'g', 17);
+            if (themeTint) {
+                key += QStringLiteral("/%1/%2").arg(enabled).arg(color.name(QColor::HexArgb));
+            }
             QPixmap pixmap;
             if (!QPixmapCache::find(key, &pixmap)) {
-                pixmap = QPixmap::fromImage(m_icon.image(size, scale, m_enabled, m_checked));
+                pixmap = QPixmap::fromImage(m_icon.tintedImage(size, scale, enabled, m_checked, color));
                 if (!pixmap.isNull()) {
                     QPixmapCache::insert(key, pixmap);
                 }
@@ -256,6 +278,12 @@ namespace QAK {
         setCurrentColor(color.isValid() ? color.name(QColor::HexArgb) : QString());
     }
 
+    void ActionIcon::setThemeTint() {
+        d_ptr->currentColor.clear();
+        d_ptr->mask.clear();
+        d_ptr->tintMode = ThemeAlpha;
+    }
+
     void ActionIcon::setTintMask(const QUrl &mask, const QColor &color) {
         setTint(color);
         d_ptr->mask = mask;
@@ -294,6 +322,9 @@ namespace QAK {
         }
         if (d.tintMode == MaskAlpha) {
             obj["mask"] = d.mask.toString();
+        }
+        if (d.tintMode == ThemeAlpha) {
+            obj["themeTint"] = true;
         }
 
         const auto &toObject = [](const ActionIconPrivate::AddFileInfo &info) {
@@ -380,6 +411,9 @@ namespace QAK {
             }
             if (auto it = obj.find("mask"); it != obj.end() && it->isString()) {
                 ai.setTintMask(Util::absoluteUrl(it.value().toString(), baseUrl), ai.tintColor());
+            }
+            if (obj.value(QStringLiteral("themeTint")).toBool()) {
+                ai.setThemeTint();
             }
 
             // only a path and size

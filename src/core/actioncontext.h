@@ -3,11 +3,10 @@
 
 #include <memory>
 
-#include <QHash>
-
 #include <QAKCore/actionmenumodel.h>
 #include <QAKCore/qakglobal.h>
 #include <QAKCore/runtimemenu.h>
+#include <QAKCore/triggercontext.h>
 
 namespace QAK {
 
@@ -33,7 +32,7 @@ namespace QAK {
         Q_INVOKABLE RuntimeMenu *menu(const QString &id) const;
         QList<RuntimeAction *> registeredActions() const;
         QList<RuntimeMenu *> registeredMenus() const;
-        Q_INVOKABLE bool trigger(const QString &id, QObject *source = nullptr);
+        Q_INVOKABLE bool trigger(const QString &id, const QAK::TriggerContext &context = QAK::TriggerContext());
 
         ActionPresentation presentation(const QString &id) const;
         ActionPresentation presentation(const RuntimeAction *action) const;
@@ -46,7 +45,10 @@ namespace QAK {
         QObject *presentationPayload(const QString &id, const QByteArray &backend) const;
 
         void setShortcutHost(QObject *window);
-        void setNativeShortcuts(QObject *owner, const QHash<QString, QKeySequence> &shortcuts);
+
+        // Defers model and shortcut updates until the outermost update ends.
+        void beginUpdate();
+        void endUpdate();
 
     Q_SIGNALS:
         void registrationsChanged();
@@ -54,6 +56,7 @@ namespace QAK {
 
     private:
         friend class ActionRegistry;
+        friend class ActionMenuModel;
         void refresh();
 
         std::unique_ptr<ActionContextPrivate> d_ptr;

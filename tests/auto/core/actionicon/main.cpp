@@ -1,3 +1,6 @@
+#include <QGuiApplication>
+#include <QPalette>
+#include <QScopeGuard>
 #include <QtTest/QtTest>
 
 #include <QAKCore/actionicon.h>
@@ -75,6 +78,38 @@ private Q_SLOTS:
         const auto restored = QAK::ActionIcon::fromJson(icon.toJson());
         QCOMPARE(restored.tintMode(), QAK::ActionIcon::MaskAlpha);
         QCOMPARE(restored.tintColor(), QColor(Qt::red));
+    }
+
+    void themeTintFollowsPalette() {
+        const auto originalPalette = QGuiApplication::palette();
+        const auto restorePalette = qScopeGuard([&] { QGuiApplication::setPalette(originalPalette); });
+        auto palette = originalPalette;
+        palette.setColor(QPalette::Active, QPalette::Text, Qt::red);
+        palette.setColor(QPalette::Disabled, QPalette::Text, Qt::green);
+        palette.setColor(QPalette::Active, QPalette::HighlightedText, Qt::yellow);
+        QGuiApplication::setPalette(palette);
+
+        QAK::ActionIcon icon(QUrl(QStringLiteral("image://test/monochrome")));
+        icon.setImageResolver([](const QUrl &, const QSize &size, qreal dpr) {
+            QImage image(size * dpr, QImage::Format_ARGB32);
+            image.setDevicePixelRatio(dpr);
+            image.fill(QColor(0, 0, 0, 128));
+            return image;
+        });
+        icon.setThemeTint();
+        QCOMPARE(QAK::ActionIcon::fromJson(icon.toJson()).tintMode(), QAK::ActionIcon::ThemeAlpha);
+        QVERIFY(!icon.tintColor().isValid());
+
+        const auto nativeIcon = icon.icon();
+        const QSize size(8, 8);
+        const auto color = [&](QIcon::Mode mode) { return nativeIcon.pixmap(size, 1, mode).toImage().pixelColor(0, 0); };
+        QCOMPARE(color(QIcon::Normal), QColor(255, 0, 0, 128));
+        QCOMPARE(color(QIcon::Disabled), QColor(0, 255, 0, 128));
+        QCOMPARE(color(QIcon::Selected), QColor(255, 255, 0, 128));
+
+        palette.setColor(QPalette::Active, QPalette::Text, Qt::blue);
+        QGuiApplication::setPalette(palette);
+        QCOMPARE(color(QIcon::Normal), QColor(0, 0, 255, 128));
     }
 
     void stateSelectionUsesExplicitVariant() {

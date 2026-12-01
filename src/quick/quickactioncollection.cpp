@@ -16,9 +16,7 @@ namespace QAK {
     }
 
     QuickActionCollection::~QuickActionCollection() {
-        for (auto item : m_items) {
-            unregisterItem(item);
-        }
+        unregisterItems();
     }
 
     QQmlListProperty<QObject> QuickActionCollection::data() {
@@ -37,9 +35,7 @@ namespace QAK {
             },
             [](QQmlListProperty<QObject> *property) {
                 auto *collection = static_cast<QuickActionCollection *>(property->object);
-                for (auto item : collection->m_items) {
-                    collection->unregisterItem(item);
-                }
+                collection->unregisterItems();
                 collection->m_items.clear();
             },
         };
@@ -53,13 +49,9 @@ namespace QAK {
         if (m_context == context) {
             return;
         }
-        for (auto item : m_items) {
-            unregisterItem(item);
-        }
+        unregisterItems();
         m_context = context;
-        for (auto item : m_items) {
-            registerItem(item);
-        }
+        registerItems();
         Q_EMIT contextChanged();
     }
 
@@ -68,8 +60,36 @@ namespace QAK {
 
     void QuickActionCollection::componentComplete() {
         m_complete = true;
-        for (auto item : m_items) {
+        registerItems();
+    }
+
+    void QuickActionCollection::registerItems() {
+        const auto context = m_context;
+        if (!context || !m_complete) {
+            return;
+        }
+        context->beginUpdate();
+        const auto items = m_items;
+        for (const auto &item : items) {
             registerItem(item);
+        }
+        if (context) {
+            context->endUpdate();
+        }
+    }
+
+    void QuickActionCollection::unregisterItems() {
+        const auto context = m_context;
+        if (!context || !m_complete) {
+            return;
+        }
+        context->beginUpdate();
+        const auto items = m_items;
+        for (const auto &item : items) {
+            unregisterItem(item);
+        }
+        if (context) {
+            context->endUpdate();
         }
     }
 

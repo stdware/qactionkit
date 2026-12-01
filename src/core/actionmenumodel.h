@@ -7,10 +7,12 @@
 
 #include <QAKCore/actionpresentation.h>
 #include <QAKCore/runtimeaction.h>
+#include <QAKCore/triggercontext.h>
 
 namespace QAK {
 
     class ActionContext;
+    class ActionContextPrivate;
     class ActionMenuModelPrivate;
     struct ActionMenuNode;
 
@@ -47,15 +49,20 @@ namespace QAK {
         int rowCount(const QModelIndex &parent = {}) const override;
         QVariant data(const QModelIndex &index, int role) const override;
         QHash<int, QByteArray> roleNames() const override;
-        bool trigger(const QString &positionKey, RuntimeAction *expected, QObject *source = nullptr);
+        bool trigger(const QString &positionKey, RuntimeAction *expected, const TriggerContext &context = {});
 
     Q_SIGNALS:
         void presentationChanged();
+        void modelUpdated(bool structureChanged, const QList<int> &changedRows);
 
     private:
         friend class ActionContext;
+        friend class ActionContextPrivate;
         explicit ActionMenuModel(ActionContext *context, QObject *parent);
         void synchronize(const ActionPresentation &presentation, const QList<ActionMenuNode> &nodes);
+        void updateCommand(RuntimeAction *command, const Entry &state);
+        void scheduleViewUpdate(bool structureChanged = false);
+        void notifyViews();
 
         QScopedPointer<ActionMenuModelPrivate> d_ptr;
     };

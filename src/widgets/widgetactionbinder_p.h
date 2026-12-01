@@ -17,11 +17,11 @@ namespace QAK {
         enum Target { Menu, MenuBar, ToolBar, Layout };
 
         void start(QWidget *widget, QBoxLayout *layout, ActionMenuModel *model, Target target);
-        void update();
+        void update(bool structureChanged = true, const QList<int> &rows = {});
         void synchronize(const QList<ActionViewItem> &desired);
         QObject *create(const ActionViewItem &item);
         void apply(const ActionViewItem &item, const ActionMenuModel::Entry &previous);
-        void attach(int row, QObject *object);
+        void attach(int row, QObject *object, int nextRow);
         void detach(QObject *object);
 
         WidgetActionBinder *q_ptr = nullptr;

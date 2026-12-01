@@ -3,6 +3,7 @@
 #include <QtWidgets/QLabel>
 #include <QtWidgets/QMenu>
 #include <QtWidgets/QMenuBar>
+#include <QtWidgets/QStyleOption>
 #include <QtWidgets/QToolBar>
 #include <QtWidgets/QWidgetAction>
 
@@ -36,7 +37,7 @@ private:
             } else if (qobject_cast<QWidgetAction *>(action)) {
                 result.append(QStringLiteral("..."));
             } else {
-                result.append(action->text().section(QLatin1Char('\t'), 0, 0));
+                result.append(action->text());
             }
         }
         return result;
@@ -53,7 +54,7 @@ private:
 
     static QAction *findAction(QMenu *menu, const QString &text) {
         for (auto *action : menu->actions()) {
-            if (action->text().section(QLatin1Char('\t'), 0, 0) == text) {
+            if (action->text() == text) {
                 return action;
             }
         }
@@ -159,20 +160,61 @@ private Q_SLOTS:
     }
 
     void testShortcutsFromManifest() {
-        auto action = findAction(subMenu(QStringLiteral("File")), QStringLiteral("Open File"));
+        class ContextMenu : public QMenu {
+        public:
+            using QMenu::initStyleOption;
+        };
+        ContextMenu menu;
+        QAK::WidgetActionBinder binder;
+        binder.bind(&menu, context->layoutModel(QStringLiteral("test.file")));
+        auto *action = findAction(&menu, QStringLiteral("Open File"));
         QVERIFY(action);
-        QCOMPARE(action->text().section(QLatin1Char('\t'), 1), QKeySequence(QStringLiteral("Ctrl+O")).toString(QKeySequence::NativeText));
-        QVERIFY(action->shortcut().isEmpty());
+        const QKeySequence shortcut(QStringLiteral("Ctrl+O"));
+        QCOMPARE(action->shortcut(), shortcut);
+
+        QStyleOptionMenuItem option;
+        action->setShortcutVisibleInContextMenu(false);
+        menu.initStyleOption(&option, action);
+        QCOMPARE(option.text, QStringLiteral("Open File"));
+        action->setShortcutVisibleInContextMenu(true);
+        menu.initStyleOption(&option, action);
+        QCOMPARE(option.text, QStringLiteral("Open File\t") + shortcut.toString(QKeySequence::NativeText));
     }
 
     void testKeymapOverrideIsApplied() {
-        registry->setShortcuts(QStringLiteral("test.openFile"),
-                               QList<QKeySequence>{QKeySequence(QStringLiteral("Ctrl+Shift+O"))});
+        const QList<QKeySequence> shortcuts{QKeySequence(QStringLiteral("Ctrl+Shift+O")), QKeySequence(QStringLiteral("Ctrl+Alt+O"))};
+        registry->setShortcuts(QStringLiteral("test.openFile"), shortcuts);
         registry->updateContext(QAK::AE_Keymap);
 
         auto action = findAction(subMenu(QStringLiteral("File")), QStringLiteral("Open File"));
         QVERIFY(action);
-        QCOMPARE(action->text().section(QLatin1Char('\t'), 1), QKeySequence(QStringLiteral("Ctrl+Shift+O")).toString(QKeySequence::NativeText));
+        QCOMPARE(action->shortcuts(), shortcuts);
+    }
+
+    void testShortcutTriggersThroughCore() {
+        auto *proxy = findAction(subMenu(QStringLiteral("File")), QStringLiteral("Open File"));
+        QVERIFY(proxy);
+        const QKeySequence alternate(QStringLiteral("Ctrl+Shift+O"));
+        registry->setShortcuts(QStringLiteral("test.openFile"),
+                               QList<QKeySequence>{QKeySequence(QStringLiteral("Ctrl+O")), alternate});
+        registry->updateContext(QAK::AE_Keymap);
+        QWidget window;
+        window.addAction(proxy);
+        context->setShortcutHost(&window);
+        window.show();
+        window.activateWindow();
+        QVERIFY(QTest::qWaitForWindowActive(&window));
+
+        auto *runtime = context->action(QStringLiteral("test.openFile"));
+        QSignalSpy activated(runtime, &QAK::RuntimeAction::triggered);
+        QSignalSpy proxyActivated(proxy, &QAction::triggered);
+        QTest::keyClick(&window, Qt::Key_O, Qt::ControlModifier | Qt::ShiftModifier);
+        QCOMPARE(activated.size(), 1);
+        QCOMPARE(proxyActivated.size(), 0);
+        const auto trigger = activated.first().first().value<QAK::TriggerContext>();
+        QCOMPARE(trigger.origin(), QAK::TriggerContext::Origin::Shortcut);
+        QCOMPARE(trigger.source(), nullptr);
+        QCOMPARE(trigger.shortcut(), alternate);
     }
 
     void testProxyTriggersTheRegisteredAction() {
@@ -183,7 +225,10 @@ private Q_SLOTS:
         action->trigger();
 
         QCOMPARE(spy.count(), 1);
-        QCOMPARE(spy.first().first().value<QObject *>(), action);
+        const auto trigger = spy.first().first().value<QAK::TriggerContext>();
+        QCOMPARE(trigger.origin(), QAK::TriggerContext::Origin::Application);
+        QCOMPARE(trigger.source(), static_cast<QObject *>(action));
+        QVERIFY(trigger.shortcut().isEmpty());
     }
 
     void testRebuildDoesNotDuplicate() {

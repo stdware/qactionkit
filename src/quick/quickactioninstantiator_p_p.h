@@ -11,15 +11,14 @@ namespace QAK {
         Q_DECLARE_PUBLIC(QuickActionInstantiator)
     public:
         void bind();
-        void update();
+        void update(bool structureChanged = true, const QList<int> &rows = {});
         void synchronize(const QList<ActionViewItem> &desired);
         QQmlEngine *engine() const;
         QObject *createComponent(QQmlComponent *component, const QString &defaultType) const;
         QObject *create(const ActionViewItem &item);
         void apply(const ActionViewItem &item) const;
-        void attach(int row, QObject *object);
-        void detach(int row, QObject *object);
-        int countBefore(int row) const;
+        void attach(QObject *object, int objectIndex, int nextRow);
+        void detach(QObject *object, int objectIndex);
 
         QuickActionInstantiator *q_ptr = nullptr;
         const QuickActionInstantiator::TargetOperations *targetOperations = nullptr;

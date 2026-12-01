@@ -11,14 +11,30 @@
 #include <QToolBar>
 #include <QToolButton>
 #include <QWidgetAction>
+#include <QtWidgets/private/qaction_widgets_p.h>
 
 #include <QAKCore/actionextension.h>
+#include <QAKCore/triggercontext.h>
 
 namespace QAK {
 
     namespace {
 
         const QByteArray widgetsBackend("widgets");
+
+        class WidgetPresentationActionPrivate : public QtWidgetsActionPrivate {
+        public:
+            QShortcutMap::ContextMatcher contextMatcher() const override {
+                return [](QObject *, Qt::ShortcutContext) { return false; };
+            }
+        };
+
+        class WidgetPresentationAction : public QAction {
+        public:
+            explicit WidgetPresentationAction(QObject *parent)
+                : QAction(*new WidgetPresentationActionPrivate, parent) {
+            }
+        };
 
         class Factory : public QObject {
         public:
@@ -66,7 +82,9 @@ namespace QAK {
             return;
         }
         observer.reset(new QObject);
-        observeActionView(model, observer.data(), [this] { update(); });
+        observeActionView(model, observer.data(), [this](bool structureChanged, const QList<int> &rows) {
+            update(structureChanged, rows);
+        });
         QObject::connect(model, &QObject::destroyed, observer.data(), [this] { update(); });
         if (widget) {
             QObject::connect(widget, &QObject::destroyed, observer.data(), [this] { update(); });
@@ -77,12 +95,20 @@ namespace QAK {
         update();
     }
 
-    void WidgetActionBinderPrivate::update() {
+    void WidgetActionBinderPrivate::update(bool structureChanged, const QList<int> &rows) {
         dirty = true;
         if (updating) {
             return;
         }
         QScopedValueRollback<bool> guard(updating, true);
+        if (!structureChanged && (widget || layout)) {
+            dirty = false;
+            const auto applyRow = [this](const auto &item, const auto &previous) { apply(item, previous); };
+            if (updateActionViewRows(items, model, rows, applyRow) && !dirty) {
+                return;
+            }
+            dirty = true;
+        }
         while (dirty) {
             dirty = false;
             const auto desired = (widget || layout) ? actionViewItems(model, widgetsBackend,
@@ -104,8 +130,8 @@ namespace QAK {
         synchronizeActionView(items, desired,
                               [this](const auto &item) { return create(item); },
                               [this](const auto &item, const auto &previous) { apply(item, previous); },
-                              [this](int row, QObject *object) { attach(row, object); },
-                              [this](int, QObject *object) { detach(object); },
+                              [this](int row, QObject *object, int, int next) { attach(row, object, next); },
+                              [this](int, QObject *object, int) { detach(object); },
                               [](const auto &item) {
                                   if (item.object != item.payload) {
                                       item.object->deleteLater();
@@ -161,7 +187,7 @@ namespace QAK {
                                      layout->direction() == QBoxLayout::RightToLeft ? QFrame::VLine : QFrame::HLine);
             return separator;
         }
-        auto *action = new QAction(q);
+        auto *action = new WidgetPresentationAction(q);
         if (entry.kind == Model::Separator) {
             action->setSeparator(true);
         }
@@ -172,7 +198,7 @@ namespace QAK {
             QObject::connect(action, &QAction::triggered, q, [model, key, runtime, action] {
                 const QPointer<QAction> guard(action);
                 if (model && runtime) {
-                    model->trigger(key, runtime, action);
+                    model->trigger(key, runtime, TriggerContext(TriggerContext::Origin::Application, action));
                 }
                 if (guard && runtime) {
                     action->setChecked(runtime->isChecked());
@@ -196,11 +222,7 @@ namespace QAK {
         }
         const auto &entry = item.entry;
         const auto &presentation = entry.presentation;
-        auto text = presentation.shortText;
-        if (target == Menu && !presentation.shortcuts.isEmpty()) {
-            text += QLatin1Char('\t') + presentation.shortcuts.first().toString(QKeySequence::NativeText);
-        }
-        action->setText(text);
+        action->setText(presentation.shortText);
         action->setToolTip(presentation.description.isEmpty()
                                ? ActionText{presentation.text, std::nullopt}.strippedText()
                                : presentation.description);
@@ -209,6 +231,7 @@ namespace QAK {
         action->setChecked(entry.checked);
         if (entry.kind == ActionMenuModel::Command) {
             action->setMenuRole(presentation.menuRole);
+            action->setShortcuts(presentation.shortcuts);
         }
         if (previous.positionKey.isEmpty() || previous.presentation.icon != presentation.icon ||
             previous.enabled != entry.enabled || previous.checked != entry.checked) {
@@ -216,9 +239,9 @@ namespace QAK {
         }
     }
 
-    void WidgetActionBinderPrivate::attach(int row, QObject *object) {
+    void WidgetActionBinderPrivate::attach(int row, QObject *object, int nextRow) {
         if (layout) {
-            const auto next = std::find_if(items.cbegin() + row + 1, items.cend(), [this](const auto &item) {
+            const auto next = std::find_if(items.cbegin() + nextRow, items.cend(), [this](const auto &item) {
                 auto *widget = qobject_cast<QWidget *>(item.object.data());
                 return widget && layout->indexOf(widget) >= 0;
             });
@@ -228,11 +251,12 @@ namespace QAK {
             layout->insertWidget(position, control);
             control->show();
         } else if (widget) {
-            const auto next = std::find_if(items.cbegin() + row + 1, items.cend(), [this](const auto &item) {
-                return widget->actions().contains(actionFor(item.object));
+            const auto next = std::find_if(items.cbegin() + nextRow, items.cend(), [this](const auto &item) {
+                auto *action = actionFor(item.object);
+                return action && (item.object != item.payload || widget->actions().contains(action));
             });
             auto *action = actionFor(object);
-            if (action && !widget->actions().contains(action)) {
+            if (action && (items.at(row).payload != object || !widget->actions().contains(action))) {
                 widget->insertAction(next == items.cend() ? nullptr : actionFor(next->object), action);
             }
         }
