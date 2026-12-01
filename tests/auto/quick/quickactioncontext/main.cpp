@@ -148,18 +148,22 @@ private Q_SLOTS:
         registry->updateContext(QAK::AE_Layouts);
         const auto openFile = objectAt(0);
         QVERIFY(openFile);
-        QCOMPARE(root->property("actionShortcut").toString(), QKeySequence(QStringLiteral("Ctrl+O")).toString());
-        QCOMPARE(root->property("displayedShortcut").toString(), QKeySequence(QStringLiteral("Ctrl+O")).toString());
+        const QKeySequence original(QStringLiteral("Ctrl+O"));
+        QCOMPARE(root->property("actionShortcut").toString(), original.toString());
+        QCOMPARE(root->property("displayedShortcut").toString(), original.toString());
+        QCOMPARE(root->property("menuShortcutText").toString(), original.toString(QKeySequence::NativeText));
 
-        registry->setShortcuts(QStringLiteral("test.openFile"),
-                               QList<QKeySequence>{QKeySequence(QStringLiteral("Ctrl+Shift+O"))});
+        const QKeySequence replacement(QStringLiteral("Ctrl+Shift+O"));
+        registry->setShortcuts(QStringLiteral("test.openFile"), QList<QKeySequence>{replacement});
         registry->updateContext(QAK::AE_Keymap);
-        QCOMPARE(root->property("actionShortcut").toString(), QKeySequence(QStringLiteral("Ctrl+Shift+O")).toString());
-        QCOMPARE(root->property("displayedShortcut").toString(), QKeySequence(QStringLiteral("Ctrl+Shift+O")).toString());
+        QCOMPARE(root->property("actionShortcut").toString(), replacement.toString());
+        QCOMPARE(root->property("displayedShortcut").toString(), replacement.toString());
+        QCOMPARE(root->property("menuShortcutText").toString(), replacement.toString(QKeySequence::NativeText));
 
         registry->setShortcuts(QStringLiteral("test.openFile"), QList<QKeySequence>{});
         registry->updateContext(QAK::AE_Keymap);
         QVERIFY(root->property("displayedShortcut").toString().isEmpty());
+        QVERIFY(root->property("menuShortcutText").toString().isEmpty());
     }
 
     void testShortcutTriggersThroughCore() {

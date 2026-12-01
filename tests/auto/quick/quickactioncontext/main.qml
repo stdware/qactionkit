@@ -16,6 +16,7 @@ Item {
     readonly property string actionToolTip: openAction?.ActionInstantiator.toolTip ?? ""
     readonly property string actionShortcut: openAction?.ActionInstantiator.shortcuts[0]?.toString() ?? ""
     readonly property string displayedShortcut: openAction?.shortcut ?? ""
+    readonly property string menuShortcutText: openMenuItem?.shortcutText ?? ""
     readonly property url actionIconSource: openAction?.icon.source ?? ""
     readonly property color actionIconColor: openAction?.icon.color ?? "transparent"
     readonly property int recentCount: fileMenu.count > 3 ? fileMenu.objectAt(3).count : 0
@@ -70,6 +71,17 @@ Item {
     Menu {
         id: popupMenu
         popupType: Popup.Item
+
+        delegate: MenuItem {
+            id: menuItem
+            readonly property string shortcutText: menuShortcut.nativeText
+
+            Shortcut {
+                id: menuShortcut
+                enabled: false
+                sequence: menuItem.action?.shortcut ?? ""
+            }
+        }
 
         MenuActionInstantiator {
             target: popupMenu

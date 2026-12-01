@@ -3,15 +3,17 @@
 
 #include <algorithm>
 
+#include <QJSPrimitiveValue>
 #include <QMetaObject>
-#include <QScopedValueRollback>
 #include <QQmlInfo>
+#include <QScopedValueRollback>
+#include <QSignalBlocker>
+#include <QVariant>
 #include <QtQml/qqml.h>
 #include <QtQuick/QQuickItem>
 #include <QtQuickTemplates2/private/qquickaction_p.h>
 #include <QtQuickTemplates2/private/qquickmenu_p.h>
 #include <QtQuickTemplates2/private/qquickmenuitem_p.h>
-#include <qquickaction_p_p.h>
 
 #include <QAKCore/triggercontext.h>
 #include <QAKQuick/private/quickmenuactioninstantiator_p.h>
@@ -189,11 +191,15 @@ namespace QAK {
             action->setIcon(attached->controlIcon());
 #if QT_CONFIG(shortcut)
             const auto shortcut = entry.presentation.shortcuts.value(0);
-            const auto shortcutText = shortcut.toString();
-            auto *actionPrivate = QQuickActionPrivate::get(action);
-            if (actionPrivate->vshortcut.toString() != shortcutText) {
-                // QML reads vshortcut. Shortcut registration uses keySequence.
-                actionPrivate->vshortcut = shortcutText;
+            // QML unwraps the JS string. QVariant::toString() yields an empty string for Qt's shortcut registration.
+            const auto value = shortcut.isEmpty() ? QVariant(QString())
+                                                  : QVariant::fromValue(QJSPrimitiveValue(shortcut.toString()));
+            const auto current = action->property("shortcut");
+            if (current != value && (current.isValid() || !shortcut.isEmpty())) {
+                {
+                    const QSignalBlocker blocker(action);
+                    action->setProperty("shortcut", value);
+                }
                 Q_EMIT action->shortcutChanged(shortcut);
             }
 #endif
